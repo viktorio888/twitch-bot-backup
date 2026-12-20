@@ -15,6 +15,29 @@ from services import (
     get_app_access_token, is_channel_live, check_can_chat_on_channel
 )
 
+NICK_COLORS = ["\033[96m", "\033[94m", "\033[95m", "\033[93m", "\033[92m"]
+
+def color_nick(name: str) -> str:
+    c = NICK_COLORS[sum(ord(ch) for ch in name) % len(NICK_COLORS)]
+    return f"{c}{name}\033[0m"
+
+NOTICE_TRANSLATIONS = {
+    "msg_verified_only": "нужен подтверждённый телефон или почта в аккаунте Twitch",
+    "msg_followersonly": "чат только для фолловеров (подпишитесь или подождите)",
+    "msg_subsonly": "чат только для платных подписчиков (Sub-only)",
+    "msg_emoteonly": "включен режим только смайлов",
+    "msg_slowmode": "слишком часто (включен медленный режим)",
+    "msg_duplicate": "дубликат сообщения (R9K/антиспам)",
+    "msg_ratelimit": "превышен лимит сообщений за 30 секунд",
+    "msg_r9k": "сообщение не уникально (режим R9K)",
+    "msg_rejected": "заблокировано автомодератором канала (AutoMod)",
+    "msg_rejected_mandatory": "запрещённое слово (фильтр канала)",
+    "msg_channel_suspended": "канал заблокирован на Twitch",
+}
+
+def translate_notice(msg_id: str) -> str:
+    return NOTICE_TRANSLATIONS.get(msg_id, msg_id)
+
 class ContextChatBot(commands.Bot):
     def __init__(self, chat_token: str):
         super().__init__(token=chat_token, prefix="!", initial_channels=[TARGET_CHANNEL])
@@ -55,7 +78,12 @@ class ContextChatBot(commands.Bot):
             print(f"[{now_str()}] [ТАЙМАУТ] Мут в чате #{TARGET_CHANNEL}. Пауза 10 минут.", flush=True)
             self.timeout_until = datetime.now().timestamp() + 600
         elif msg_id not in ["room_mods", "msg_room_not_found"]:
-            print(f"[{now_str()}] [Twitch NOTICE | {msg_id}]: {data.strip()}", flush=True)
+            human_reason = translate_notice(msg_id)
+            self.last_notice_ts = datetime.now().timestamp()
+            self.last_notice_reason = human_reason
+            print(f"[{now_str()}] [Отказ Twitch]: {human_reason}", flush=True)
+            if msg_id == "msg_verified_only":
+                self.timeout_until = datetime.now().timestamp() + 3600
 
     def learn_from_message(self, text: str):
         clean_for_slang = RX_MENTION.sub("", text)
@@ -103,7 +131,7 @@ class ContextChatBot(commands.Bot):
             self.last_mention_reply = now_ts
             self.loop.create_task(self.reply_to_mention(message.author.name, text))
 
-        print(f"[{now_str()}] {message.author.name}: {text}", flush=True)
+        print(f"\033[90m[{now_str()}]\033[0m {color_nick(message.author.name)}: {text}", flush=True)
 
     def get_fresh_context(self) -> list[str]:
         cutoff = datetime.now().timestamp() - MAX_MSG_AGE_SEC
@@ -147,9 +175,9 @@ class ContextChatBot(commands.Bot):
                 self.last_bot_message = reply
                 self.recent_bot_replies.append(clean)
                 self.total_sent += 1
-                print(f"[{now_str()}] ОТВЕТ #{self.total_sent}: {reply}", flush=True)
+                print(f"\033[90m[{now_str()}]\033[0m \033[1;92mОТВЕТ #{self.total_sent}: {reply}\033[0m", flush=True)
         except Exception as e:
-            print(f"[{now_str()}] [Ошибка ответа]: {e}", flush=True)
+            print(f"[{now_str()}] Бот ({self.nick}) Error (ответ на упоминание): {e}", flush=True)
 
     def get_chat_speed_and_delay(self) -> tuple[int, int]:
         now_ts = datetime.now().timestamp()
@@ -205,10 +233,10 @@ class ContextChatBot(commands.Bot):
                     self.total_sent += 1
                     last_action_ts = datetime.now().timestamp()
                     _, target_delay = self.get_chat_speed_and_delay()
-                    print(f"[{now_str()}] (темп {speed}/мин | кд {target_delay}с): {reply}", flush=True)
+                    print(f"\033[90m[{now_str()}]\033[0m \033[1;92mБОТ (темп {speed}/мин | кд {target_delay}с): {reply}\033[0m", flush=True)
             except Exception as e:
                 last_action_ts = datetime.now().timestamp()
-                print(f"[{now_str()}] [Ошибка Groq/Отправки]: {e}", flush=True)
+                print(f"[{now_str()}] Бот ({self.nick}) Error (Groq API): {e}", flush=True)
 
 async def main():
     bot, bot_task = None, None
