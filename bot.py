@@ -15,7 +15,7 @@ APP_CLIENT_ID = _SEC["app_client_id"]
 APP_CLIENT_SECRET = _SEC["app_client_secret"]
 GROQ_API_KEY = _SEC["groq_api_key"]
 CHAT_TOKEN_CLIENT_ID = APP_CLIENT_ID
-TARGET_CHANNEL = "mochikooke"
+TARGET_CHANNEL = "welderb"
 
 TOKENS_FILE = "/root/twitch-chatter/tokens.json"
 MEMORY_FILE = f"/root/twitch-chatter/memory_{TARGET_CHANNEL.lower()}.json"
@@ -52,6 +52,38 @@ EMOTE_MAP = {
     "mrdestructoid": "MrDestructoid", "swiftrage": "SwiftRage", "trihard": "TriHard",
     "vohiyo": "VoHiYo", "smorc": "SMOrc", "babyrage": "BabyRage", "jebaited": "Jebaited"
 }
+
+GROQ_MODELS = [
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+]
+
+LAST_USED_MODEL = GROQ_MODELS[0]
+
+def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_penalty: float = 0.5) -> str:
+    global LAST_USED_MODEL
+    last_err = None
+    for model_name in GROQ_MODELS:
+        try:
+            response = ai_client.chat.completions.create(
+                model=model_name,
+                messages=messages,
+                temperature=temperature,
+                frequency_penalty=frequency_penalty,
+                max_tokens=1024,
+            )
+            raw = response.choices[0].message.content or ""
+            clean = raw.split("</" + "think>")[-1].strip().replace("\n", " ")
+            if clean:
+                LAST_USED_MODEL = model_name
+                return fix_twitch_emotes(clean)
+        except Exception as e:
+            last_err = e
+            if "429" in str(e) or "rate_limit" in str(e).lower():
+                continue
+            raise e
+    raise last_err
 
 def fix_twitch_emotes(text: str) -> str:
     text = re.sub(r"[^\w\s.,!?@:\-а-яА-ЯёЁa-zA-Z0-9_]", "", text)
@@ -130,6 +162,25 @@ async def get_app_access_token(session: aiohttp.ClientSession) -> str:
         data = await resp.json()
         return data["access_token"]
 
+async def check_follower_only_mode(session: aiohttp.ClientSession, app_token: str, channel_login: str) -> int:
+    # Возвращает -1, если чат открыт для всех, или кол-во минут подписки (0 = любой фолловер)
+    headers = {"Client-ID": APP_CLIENT_ID, "Authorization": f"Bearer {app_token}"}
+    u_url = "https://" + "api." + "twitch.tv" + f"/helix/users?login={channel_login.lower()}"
+    async with session.get(u_url, headers=headers) as resp:
+        u_data = await resp.json()
+        users = u_data.get("data", [])
+        if not users:
+            return -1
+        broadcaster_id = users[0]["id"]
+
+    c_url = "https://" + "api." + "twitch.tv" + f"/helix/chat/settings?broadcaster_id={broadcaster_id}"
+    async with session.get(c_url, headers=headers) as resp:
+        c_data = await resp.json()
+        settings = c_data.get("data", [])
+        if settings and settings[0].get("follower_mode"):
+            return settings[0].get("follower_mode_duration") or 0
+    return -1
+
 async def is_channel_live(session: aiohttp.ClientSession, app_token: str, channel: str) -> bool:
     url = "https://" + "api." + "twitch.tv" + f"/helix/streams?user_login={channel.lower()}"
     headers = {"Client-ID": APP_CLIENT_ID, "Authorization": f"Bearer {app_token}"}
@@ -153,6 +204,7 @@ class ContextChatBot(commands.Bot):
         self.connected_at = None
         self.is_live = False
         self.is_banned = False
+        self.follower_blocked = False
         self.timeout_until = 0.0
         self.last_mention_reply = 0.0
         self.memory = load_memory()
@@ -177,7 +229,11 @@ class ContextChatBot(commands.Bot):
         elif msg_id == "msg_timedout":
             print(f"[{now_str()}] [ТАЙМАУТ] Мут в чате #{TARGET_CHANNEL}. Пауза 10 минут.", flush=True)
             self.timeout_until = datetime.now().timestamp() + 600
-        elif msg_id in ["msg_slowmode", "msg_followersonly", "msg_verified_only"]:
+        elif msg_id == "msg_followersonly":
+            if not self.follower_blocked:
+                print(f"[{now_str()}] [Режим фолловеров] Чат только для подписчиков! Поставьте Follow вручную на https://twitch.tv{TARGET_CHANNEL} — после этого бот продолжит писать.", flush=True)
+            self.follower_blocked = True
+        elif msg_id in ["msg_slowmode", "msg_verified_only"]:
             print(f"[{now_str()}] [Ограничение чата]: {msg_id}", flush=True)
 
     def learn_from_message(self, text: str):
@@ -267,25 +323,22 @@ class ContextChatBot(commands.Bot):
         context_text = "\n".join(fresh[-8:])
         prompt = f"Свежий чат:\n{context_text}\n\nЗритель @{user} написал лично тебе: {text}\nОтветь ему по теме (до 90 символов):"
         try:
-            response = await asyncio.to_thread(
-                ai_client.chat.completions.create,
-                model="qwen/qwen3.8-27b",
-                messages=[
+            clean = await asyncio.to_thread(
+                call_groq_with_fallback,
+                [
                     {"role": "system", "content": self.build_system_prompt()},
                     {"role": "user", "content": prompt},
                 ],
-                temperature=0.9,
-                max_tokens=1024,
+                0.9,
+                0.4,
             )
-            raw = response.choices[0].message.content or ""
-            clean = fix_twitch_emotes(raw.split("</" + "think>")[-1].strip().replace("\n", " "))
             if clean:
                 reply = f"@{user} {clean}"
                 await channel.send(reply[:200])
                 self.last_bot_message = reply
                 self.recent_bot_replies.append(clean)
                 self.total_sent += 1
-                print(f"[{now_str()}] [ОТВЕТ НА УПОМИНАНИЕ #{self.total_sent}]: {reply}", flush=True)
+                print(f"[{now_str()}] [ОТВЕТ НА УПОМИНАНИЕ #{self.total_sent} | {LAST_USED_MODEL}]: {reply}", flush=True)
         except Exception as e:
             print(f"[{now_str()}] [Ошибка ответа на упоминание]: {e}", flush=True)
 
@@ -293,11 +346,11 @@ class ContextChatBot(commands.Bot):
         now_ts = datetime.now().timestamp()
         msgs_last_min = sum(1 for ts, _ in self.chat_history if now_ts - ts <= 60)
         if msgs_last_min >= 15:
-            return msgs_last_min, random.randint(25, 40)   # чат летит
+            return msgs_last_min, random.randint(55, 85)   # чат летит
         elif msgs_last_min >= 5:
-            return msgs_last_min, random.randint(50, 80)   # средний темп
+            return msgs_last_min, random.randint(110, 160)   # средний темп
         else:
-            return msgs_last_min, random.randint(120, 180) # редкий чат
+            return msgs_last_min, random.randint(180, 260) # редкий чат
 
     async def chatter_loop(self):
         await self.wait_for_ready()
@@ -308,7 +361,7 @@ class ContextChatBot(commands.Bot):
             await asyncio.sleep(5)
             if not self.is_live or self.is_banned:
                 break
-            if datetime.now().timestamp() < self.timeout_until:
+            if datetime.now().timestamp() < self.timeout_until or self.follower_blocked:
                 continue
 
             now_ts = datetime.now().timestamp()
@@ -339,20 +392,15 @@ class ContextChatBot(commands.Bot):
             context_text = "\n".join(fresh_msgs[-slice_size:])
             prompt = f"Последние сообщения чата (от старых к самым новым):\n{context_text}\n\nТвоя короткая реплика на самое последнее:"
             try:
-                response = await asyncio.to_thread(
-                    ai_client.chat.completions.create,
-                    model="qwen/qwen3.8-27b",
-                    messages=[
+                reply = await asyncio.to_thread(
+                    call_groq_with_fallback,
+                    [
                         {"role": "system", "content": self.build_system_prompt()},
                         {"role": "user", "content": prompt},
                     ],
-                    temperature=0.95,
-                    frequency_penalty=0.6,
-                    max_tokens=1024,
+                    0.95,
+                    0.6,
                 )
-                raw = response.choices[0].message.content or ""
-                clean = raw.split("</" + "think>")[-1]
-                reply = fix_twitch_emotes(clean.strip().replace("\n", " "))
 
                 if reply and reply.lower() not in [r.lower() for r in self.recent_bot_replies]:
                     await channel.send(reply[:200])
@@ -390,6 +438,11 @@ async def main():
 
             if live and bot is None:
                 print(f"[{now_str()}] [Монитор] Канал {TARGET_CHANNEL} ОНЛАЙН! Запускаю бота...", flush=True)
+                f_mins = await check_follower_only_mode(session, app_token, TARGET_CHANNEL)
+                if f_mins >= 0:
+                    print(f"[{now_str()}] [Чат] Включен режим ТОЛЬКО ДЛЯ ФОЛЛОВЕРОВ (от {f_mins} мин). Убедитесь, что аккаунт бота подписан на канал!", flush=True)
+                else:
+                    print(f"[{now_str()}] [Чат] Режим чата открытый (фоллоу не требуется).", flush=True)
                 chat_token = await ensure_valid_chat_token(session)
                 bot = ContextChatBot(chat_token)
                 bot.is_live = True
