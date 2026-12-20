@@ -6,7 +6,7 @@ import aiohttp
 from twitchio.ext import commands
 from config import (
     TARGET_CHANNEL, OFFLINE_CHECK, ONLINE_CHECK, CONTEXT_SIZE,
-    MIN_NEW_MSGS, MAX_MSG_AGE_SEC, STOP_WORDS,
+    MIN_NEW_MSGS, MAX_MSG_AGE_SEC, DEBUG_CONTEXT, STOP_WORDS,
     RX_MENTION, RX_WORDS, RX_MSG_ID
 )
 from services import (
@@ -53,6 +53,8 @@ class ContextChatBot(commands.Bot):
         self.is_live = False
         self.is_banned = False
         self.timeout_until = 0.0
+        self.last_notice_ts = 0.0
+        self.last_notice_reason = ""
         self.last_mention_reply = 0.0
         self.memory = load_memory(TARGET_CHANNEL)
         self.msgs_since_save = 0
@@ -223,17 +225,26 @@ class ContextChatBot(commands.Bot):
                     0.6,
                 )
                 if reply and reply.lower() not in [r.lower() for r in self.recent_bot_replies]:
+                    send_ts = datetime.now().timestamp()
                     await channel.send(reply[:200])
-                    self.last_bot_message = reply
-                    self.recent_bot_replies.append(reply)
-                    self.last_prompt_context = context_text
-                    self.last_sent_time = datetime.now()
-                    self.saved_last_reply = False
-                    self.new_messages_count = 0
-                    self.total_sent += 1
-                    last_action_ts = datetime.now().timestamp()
-                    _, target_delay = self.get_chat_speed_and_delay()
-                    print(f"\033[90m[{now_str()}]\033[0m \033[1;92mБОТ (темп {speed}/мин | кд {target_delay}с): {reply}\033[0m", flush=True)
+                    await asyncio.sleep(1.2)
+                    if self.last_notice_ts >= send_ts:
+                        last_action_ts = datetime.now().timestamp()
+                        print(f"\033[90m[{now_str()}]\033[0m \033[1;91mБот ({self.nick}) Error ({self.last_notice_reason}): {reply}\033[0m", flush=True)
+                    else:
+                        self.last_bot_message = reply
+                        self.recent_bot_replies.append(reply)
+                        self.last_prompt_context = context_text
+                        self.last_sent_time = datetime.now()
+                        self.saved_last_reply = False
+                        self.new_messages_count = 0
+                        self.total_sent += 1
+                        last_action_ts = datetime.now().timestamp()
+                        _, target_delay = self.get_chat_speed_and_delay()
+                        print(f"\033[90m[{now_str()}]\033[0m \033[1;92mБот ({self.nick}) Send (темп {speed}/мин | кд {target_delay}с): {reply}\033[0m", flush=True)
+                        if DEBUG_CONTEXT:
+                            trig = " // ".join(fresh_msgs[-3:])
+                            print(f"\033[90m   ↳ Контекст (последние 3): {trig}\033[0m", flush=True)
             except Exception as e:
                 last_action_ts = datetime.now().timestamp()
                 print(f"[{now_str()}] Бот ({self.nick}) Error (Groq API): {e}", flush=True)
