@@ -1,3 +1,4 @@
+import re
 import json
 import os
 from collections import Counter
@@ -39,7 +40,10 @@ def save_memory(channel: str, mem: dict):
     with open(get_memory_path(channel), "w", encoding="utf-8") as f:
         json.dump(mem, f, ensure_ascii=False, indent=2)
 
+RX_BAD_WORDS = re.compile(r"\b(бля\w*|еба\w*|ёба\w*|хуй\w*|хуе\w*|хуя\w*|пизд\w*|сука\w*|наху\w*|поху\w*)\b", re.IGNORECASE)
+
 def fix_twitch_emotes(text: str) -> str:
+    text = RX_BAD_WORDS.sub("", text)
     text = RX_NON_TEXT.sub("", text)
     words = text.split()
     fixed = [
