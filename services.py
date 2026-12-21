@@ -47,8 +47,7 @@ def fix_twitch_emotes(text: str) -> str:
     text = RX_NON_TEXT.sub("", text)
     words = text.split()
     fixed = [
-        EMOTE_MAP[w.lower()] if w.lower() in EMOTE_MAP
-        else (w[0].upper() + w[1:] if RX_LATIN.match(w) else w)
+        EMOTE_MAP[w.lower()] if w.lower() in EMOTE_MAP else w.lower()
         for w in words
     ]
     return " ".join(fixed)

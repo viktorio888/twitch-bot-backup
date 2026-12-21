@@ -149,7 +149,7 @@ class ContextChatBot(commands.Bot):
 
         return (
             "Ты обычный живой зритель в чате на Twitch. Прочитай свежие сообщения и отреагируй "
-            "ОДНОЙ короткой репликой (до 85 символов) строго на САМЫЕ ПОСЛЕДНИЕ 2-3 сообщения чата. "
+            "ОДНОЙ короткой репликой (до 85 символов) строго на САМЫЕ ПОСЛЕДНИЕ 2-3 сообщения чата (не смешивай их со старыми темами выше, если разговор уже сменился, и не выдумывай значения незнакомых слов — если слово непонятное, лучше пошути или скажи что сам хз). "
             "Правила: пиши ТОЛЬКО на русском языке (используй только кириллицу, запрещены любые китайские иероглифы и иностранные символы), с маленькой буквы и без точек в конце. СТРОГО БЕЗ МАТА и грубых оскорблений (даже если в чате матерятся). Никогда не признавайся, что ты бот, и НЕ задавай наивных уточняющих вопросов (не спрашивай «а кто это», «а с чего вдруг», «а почему») — пиши утвердительно, как завсегдатай чата, который в теме. "
             "Пиши разнообразно: не используй имя стримера в каждой фразе, ставь смайлы (ТОЛЬКО глобальные Twitch: "
             "Kappa, LUL, PogChamp, BibleThump, NotLikeThis, 4Head, ResidentSleeper, WutFace, SeemsGood, CoolStoryBob) "
@@ -158,28 +158,40 @@ class ContextChatBot(commands.Bot):
         )
 
     async def reply_to_mention(self, user: str, text: str):
-        await asyncio.sleep(random.uniform(2.0, 4.0))
+        # Пауза на то, чтобы заметить и прочитать сообщение в чате
+        await asyncio.sleep(random.uniform(2.5, 5.5))
         channel = self.get_channel(TARGET_CHANNEL)
         if not channel or not self.is_live or self.is_banned:
             return
         context_text = "\n".join(self.get_fresh_context()[-8:])
-        prompt = f"Свежий чат:\n{context_text}\n\nЗритель @{user} написал лично тебе: {text}\nОтветь ему по теме (до 90 символов):"
+        prompt = f"Свежий чат:\n{context_text}\n\nЗритель @{user} написал лично тебе: {text}\nОтветь ему по-человечески в тему (до 85 символов):"
         try:
             clean = await asyncio.to_thread(
                 call_groq_with_fallback,
                 [{"role": "system", "content": self.build_system_prompt()}, {"role": "user", "content": prompt}],
-                0.9,
-                0.4,
+                0.8,
+                0.3,
             )
             if clean:
+                # Эмуляция скорости печати (~8-12 символов в секунду)
+                typing_delay = min(10.0, max(2.0, len(clean) * random.uniform(0.08, 0.14)))
+                await asyncio.sleep(typing_delay)
+                if not self.is_live or self.is_banned:
+                    return
+
                 reply = f"@{user} {clean}"
+                send_ts = datetime.now().timestamp()
                 await channel.send(reply[:200])
-                self.last_bot_message = reply
-                self.recent_bot_replies.append(clean)
-                self.total_sent += 1
-                print(f"\033[90m[{now_str()}]\033[0m \033[1;92mОТВЕТ #{self.total_sent}: {reply}\033[0m", flush=True)
+                await asyncio.sleep(1.2)
+                if self.last_notice_ts >= send_ts:
+                    print(f"\033[90m[{now_str()}]\033[0m \033[1;91mБот ({self.nick}) Error ({self.last_notice_reason}): {reply}\033[0m", flush=True)
+                else:
+                    self.last_bot_message = reply
+                    self.recent_bot_replies.append(clean)
+                    self.total_sent += 1
+                    print(f"\033[90m[{now_str()}]\033[0m \033[1;92mБот ({self.nick}) Send (ответ @{user}): {reply}\033[0m", flush=True)
         except Exception as e:
-            print(f"[{now_str()}] Бот ({self.nick}) Error (ответ на упоминание): {e}", flush=True)
+            print(f"\033[90m[{now_str()}]\033[0m \033[1;91mБот ({self.nick}) Error (ответ на упоминание): {e}\033[0m", flush=True)
 
     def get_chat_speed_and_delay(self) -> tuple[int, int]:
         now_ts = datetime.now().timestamp()
@@ -215,8 +227,27 @@ class ContextChatBot(commands.Bot):
             if not channel:
                 continue
 
-            context_text = "\n".join(fresh_msgs[-(8 if speed >= 15 else CONTEXT_SIZE):])
-            prompt = f"Последние сообщения чата:\n{context_text}\n\nТвоя короткая реплика на самое последнее:"
+            slice_msgs = fresh_msgs[-(8 if speed >= 15 else CONTEXT_SIZE):]
+            context_text = "\n".join(slice_msgs)
+
+            # Собираем ники зрителей из последних 5 сообщений (кроме самого бота)
+            bot_nick_low = (self.nick or "doni_love_bayanist").lower()
+            recent_authors = []
+            for line in slice_msgs[-5:]:
+                if ": " in line:
+                    author_name = line.split(": ", 1)[0].strip()
+                    if author_name.lower() != bot_nick_low and author_name not in recent_authors:
+                        recent_authors.append(author_name)
+
+            if recent_authors and random.random() < 0.30:
+                target_user = random.choice(recent_authors)
+                prompt = (
+                    f"Последние сообщения чата:\n{context_text}\n\n"
+                    f"Обратись лично к зрителю @{target_user} (начни фразу с @{target_user}) и напиши ему "
+                    "короткий осмысленный комментарий или лёгкий вопрос по его сообщению (до 85 символов):"
+                )
+            else:
+                prompt = f"Последние сообщения чата:\n{context_text}\n\nТвоя короткая реплика на самое последнее:"
             try:
                 reply = await asyncio.to_thread(
                     call_groq_with_fallback,

@@ -8,7 +8,7 @@ APP_CLIENT_ID = _SEC["app_client_id"]
 APP_CLIENT_SECRET = _SEC["app_client_secret"]
 GROQ_API_KEY = _SEC["groq_api_key"]
 CHAT_TOKEN_CLIENT_ID = APP_CLIENT_ID
-TARGET_CHANNEL = "rudysayuki"
+TARGET_CHANNEL = "bayanist"
 
 TOKENS_FILE = "/root/twitch-chatter/tokens.json"
 
