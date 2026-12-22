@@ -1,3 +1,4 @@
+import time
 import re
 import json
 import os
@@ -12,6 +13,8 @@ from config import (
 )
 
 ACTIVE_MODEL = GROQ_MODELS[0]
+MODEL_COOLDOWNS = {}
+COOLDOWN_SEC = 1800  # 30 минут отдыха для модели при 429
 
 ai_client = OpenAI(
     api_key=GROQ_API_KEY,
@@ -34,11 +37,12 @@ def load_memory(channel: str) -> dict:
                 return json.load(f)
         except Exception:
             pass
-    return {"slang": {}, "good_examples": []}
+    return {"slang": {}, "good_examples": [], "manual_lore": [], "auto_lore": []}
 
 def save_memory(channel: str, mem: dict):
     mem["slang"] = dict(Counter(mem["slang"]).most_common(60))
     mem["good_examples"] = mem["good_examples"][-10:]
+    mem["auto_lore"] = mem.get("auto_lore", [])[-15:]
     with open(get_memory_path(channel), "w", encoding="utf-8") as f:
         json.dump(mem, f, ensure_ascii=False, indent=2)
 
@@ -54,29 +58,42 @@ def fix_twitch_emotes(text: str) -> str:
     ]
     return " ".join(fixed)
 
+def get_prioritized_models() -> list[str]:
+    now = time.time()
+    ready = [m for m in GROQ_MODELS if now >= MODEL_COOLDOWNS.get(m, 0)]
+    if ready:
+        return ready
+    # Если все в кулдауне — пробуем ту, у которой таймер истекает раньше всех
+    return sorted(GROQ_MODELS, key=lambda m: MODEL_COOLDOWNS.get(m, 0))
+
 def check_initial_groq_model() -> str:
     global ACTIVE_MODEL
-    for model_name in GROQ_MODELS:
+    for model_name in get_prioritized_models():
         try:
             ai_client.chat.completions.create(
                 model=model_name,
                 messages=[{"role": "user", "content": "hi"}],
                 max_tokens=1,
             )
+            MODEL_COOLDOWNS.pop(model_name, None)
             ACTIVE_MODEL = model_name
             return model_name
         except Exception as e:
             err_s = str(e).lower()
-            if any(k in err_s for k in ["429", "rate_limit", "404", "does not exist", "decommissioned"]):
+            if "429" in err_s or "rate_limit" in err_s:
+                MODEL_COOLDOWNS[model_name] = time.time() + COOLDOWN_SEC
+                continue
+            if any(k in err_s for k in ["404", "does not exist", "decommissioned"]):
+                MODEL_COOLDOWNS[model_name] = time.time() + 86400
                 continue
             raise e
-    raise RuntimeError("Все модели Groq исчерпали лимит или недоступны")
+    raise RuntimeError("Все модели Groq временно в лимите 429")
 
 def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_penalty: float = 0.5) -> str:
     global ACTIVE_MODEL
     last_err = None
-    ordered = [ACTIVE_MODEL] + [m for m in GROQ_MODELS if m != ACTIVE_MODEL]
-    for model_name in ordered:
+    candidates = get_prioritized_models()
+    for model_name in candidates:
         try:
             kwargs = {
                 "model": model_name,
@@ -94,14 +111,21 @@ def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_
             if not clean:
                 last_err = RuntimeError(f"Модель {model_name} вернула пустой ответ")
                 continue
+
+            MODEL_COOLDOWNS.pop(model_name, None)
             if model_name != ACTIVE_MODEL:
-                print(f"[{now_str()}] [API Groq] Переключился с {ACTIVE_MODEL} на {model_name}", flush=True)
+                direction = "Вернулся на приоритетную модель" if GROQ_MODELS.index(model_name) < GROQ_MODELS.index(ACTIVE_MODEL) else "Переключился на резерв"
+                print(f"[{now_str()}] [API Groq] {direction}: {model_name}", flush=True)
                 ACTIVE_MODEL = model_name
             return fix_twitch_emotes(clean)
         except Exception as e:
             last_err = e
             err_s = str(e).lower()
-            if "429" in err_s or "rate_limit" in err_s or "404" in err_s or "decommissioned" in err_s:
+            if "429" in err_s or "rate_limit" in err_s:
+                MODEL_COOLDOWNS[model_name] = time.time() + COOLDOWN_SEC
+                continue
+            if any(k in err_s for k in ["404", "does not exist", "decommissioned"]):
+                MODEL_COOLDOWNS[model_name] = time.time() + 86400
                 continue
             raise e
     raise last_err
