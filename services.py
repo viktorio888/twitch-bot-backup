@@ -22,7 +22,9 @@ def now_str() -> str:
     return datetime.now().strftime("%H:%M:%S")
 
 def get_memory_path(channel: str) -> str:
-    return f"/root/twitch-chatter/memory_{channel.lower()}.json"
+    d = f"/root/twitch-chatter/channels/{channel.lower()}"
+    os.makedirs(d, exist_ok=True)
+    return f"{d}/memory.json"
 
 def load_memory(channel: str) -> dict:
     path = get_memory_path(channel)
