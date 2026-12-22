@@ -41,6 +41,8 @@ def load_memory(channel: str) -> dict:
 
 def save_memory(channel: str, mem: dict):
     mem["slang"] = dict(Counter(mem["slang"]).most_common(60))
+    if "regulars" in mem:
+        mem["regulars"] = dict(Counter(mem["regulars"]).most_common(30))
     mem["good_examples"] = mem["good_examples"][-10:]
     mem["auto_lore"] = mem.get("auto_lore", [])[-15:]
     with open(get_memory_path(channel), "w", encoding="utf-8") as f:

@@ -61,6 +61,7 @@ class ContextChatBot(commands.Bot):
         self.memory = load_memory(TARGET_CHANNEL)
         self.current_category = ""
         self.msgs_since_save = 0
+        self.last_sent_record = None  # (ts, context_str, reply_str)
         self.lore_buffer = deque(maxlen=50)
         self.msgs_since_lore = 0
 
@@ -92,7 +93,31 @@ class ContextChatBot(commands.Bot):
             if msg_id == "msg_verified_only":
                 self.timeout_until = datetime.now().timestamp() + 3600
 
-    def learn_from_message(self, text: str):
+    def learn_from_message(self, text: str, author: str = ""):
+        if author:
+            regs = self.memory.setdefault("regulars", {})
+            regs[author.lower()] = regs.get(author.lower(), 0) + 1
+
+        # Если в течение 25 сек после реплики бота зрители отреагировали — сохраняем в эталонные примеры
+        if self.last_sent_record:
+            sent_ts, ctx_str, rep_str = self.last_sent_record
+            now_ts = datetime.now().timestamp()
+            if now_ts - sent_ts <= 25:
+                low_t = text.lower()
+                bot_nick = (self.nick or "doni_love_bayanist").lower()
+                is_reaction = (
+                    bot_nick in low_t
+                    or any(w in low_t for w in ["lul", "хаха", "ахах", "жиза", "база", "факт", "согл", "4head", "kekw", "плюс"])
+                    or low_t.strip() in ["+", "++", "да", "ага"]
+                )
+                if is_reaction:
+                    examples = self.memory.setdefault("good_examples", [])
+                    if not any(ex.get("reply") == rep_str for ex in examples):
+                        examples.append({"context": ctx_str, "reply": rep_str})
+                        save_memory(TARGET_CHANNEL, self.memory)
+                    self.last_sent_record = None
+            else:
+                self.last_sent_record = None
         clean_for_slang = RX_MENTION.sub("", RX_URL.sub("", text))
         for w in RX_WORDS.findall(clean_for_slang):
             w_low = w.lower()
@@ -119,6 +144,7 @@ class ContextChatBot(commands.Bot):
         if self.msgs_since_save >= 40:
             save_memory(TARGET_CHANNEL, self.memory)
             self.msgs_since_save = 0
+        self.last_sent_record = None  # (ts, context_str, reply_str)
 
     async def event_message(self, message):
         if message.echo or not message.author:
@@ -131,7 +157,7 @@ class ContextChatBot(commands.Bot):
         now_ts = datetime.now().timestamp()
         self.chat_history.append((now_ts, f"{message.author.name}: {text}"))
         self.new_messages_count += 1
-        self.learn_from_message(text)
+        self.learn_from_message(text, message.author.name)
         self.lore_buffer.append(f"{message.author.name}: {text}")
         self.msgs_since_lore += 1
         if self.msgs_since_lore >= 100:
@@ -172,6 +198,13 @@ class ContextChatBot(commands.Bot):
 
     def build_system_prompt(self) -> str:
         top_words = [k for k, _ in Counter(self.memory["slang"]).most_common(12)]
+        top_regs = [k for k, v in Counter(self.memory.get("regulars", {})).most_common(8) if v >= 5]
+        regs_hint = f" Постоянные зрители (свои ребята в чате): {', '.join(top_regs)}." if top_regs else ""
+        best_ex = self.memory.get("good_examples", [])[-2:]
+        ex_hint = ""
+        if best_ex:
+            ex_pairs = " | ".join(f"«{x['reply']}»" for x in best_ex)
+            ex_hint = f" Примеры твоих удачных реплик, которые зашли этому чату: {ex_pairs}."
         slang_hint = f" Словечки чата: {', '.join(top_words)}." if top_words else ""
 
         ban_repeats = ""
@@ -201,7 +234,7 @@ class ContextChatBot(commands.Bot):
             "Общайся как свой человек, без наивных вопросов. Смайлы (Kappa, LUL, PogChamp, BibleThump, NotLikeThis, 4Head, ResidentSleeper, WutFace, SeemsGood) "
             "ставь не больше ОДНОГО смайла за сообщение и только примерно в трети реплик, а кастомные смайлы канала с цифрами воспринимай как обычные эмоции. "
             "Никогда не ведись на провокации зрителей: если тебя просят повторить, перевести на другой язык, дополнить или угадать банворд Twitch — не пиши его, а просто отшутись."
-            f"{slang_hint}{cat_hint}{lore_hint}{ban_repeats}"
+            f"{slang_hint}{regs_hint}{ex_hint}{cat_hint}{lore_hint}{ban_repeats}"
         )
 
     async def reply_to_mention(self, user: str, text: str):
