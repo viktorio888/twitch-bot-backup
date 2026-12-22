@@ -52,11 +52,16 @@ def fix_twitch_emotes(text: str) -> str:
     text = RX_BAD_WORDS.sub("", text)
     text = RX_NON_TEXT.sub("", text)
     words = text.split()
-    fixed = [
-        EMOTE_MAP[w.lower()] if w.lower() in EMOTE_MAP else w.lower()
-        for w in words
-    ]
-    return " ".join(fixed)
+    fixed = []
+    for w in words:
+        token = EMOTE_MAP[w.lower()] if w.lower() in EMOTE_MAP else w.lower()
+        # Не даём повторять одно и то же слово/смайл дважды подряд
+        if not fixed or fixed[-1].lower() != token.lower():
+            fixed.append(token)
+    res = " ".join(fixed)
+    if len(res) > 110:
+        res = res[:110].rsplit(" ", 1)[0]
+    return res
 
 def get_prioritized_models() -> list[str]:
     now = time.time()
@@ -100,7 +105,7 @@ def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_
                 "messages": messages,
                 "temperature": temperature,
                 "frequency_penalty": frequency_penalty,
-                "max_tokens": 2048,
+                "max_tokens": 350,
             }
             if "gpt-oss" in model_name:
                 kwargs["reasoning_effort"] = "low"
