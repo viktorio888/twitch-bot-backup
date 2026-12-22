@@ -59,6 +59,8 @@ class ContextChatBot(commands.Bot):
         self.memory = load_memory(TARGET_CHANNEL)
         self.current_category = ""
         self.msgs_since_save = 0
+        self.lore_buffer = deque(maxlen=50)
+        self.msgs_since_lore = 0
 
     async def event_ready(self):
         self.connected_at = datetime.now()
@@ -115,6 +117,8 @@ class ContextChatBot(commands.Bot):
         if self.msgs_since_save >= 40:
             save_memory(TARGET_CHANNEL, self.memory)
             self.msgs_since_save = 0
+        self.lore_buffer = deque(maxlen=50)
+        self.msgs_since_lore = 0
 
     async def event_message(self, message):
         if message.echo or not message.author:
@@ -139,6 +143,32 @@ class ContextChatBot(commands.Bot):
     def get_fresh_context(self) -> list[str]:
         cutoff = datetime.now().timestamp() - MAX_MSG_AGE_SEC
         return [line for ts, line in self.chat_history if ts >= cutoff]
+
+    async def extract_channel_lore(self):
+        existing = self.memory.get("manual_lore", []) + self.memory.get("auto_lore", [])
+        known_text = "\n".join(f"- {x}" for x in existing) if existing else "пока ничего"
+        chat_dump = "\n".join(self.lore_buffer)
+        prompt = (
+            f"Уже известные факты о стримере и канале #{TARGET_CHANNEL}:\n{known_text}\n\n"
+            f"Свежие сообщения чата:\n{chat_dump}\n\n"
+            "Выдели ОДИН новый интересный факт о стримере, его вкусах, локальных мемах чата или о том, что происходит на стриме, "
+            "которого ещё нет в списке выше. Напиши его одним коротким предложением по-русски. "
+            "Отвечай словом НЕТ только если в чате был сплошной спам смайлами без единой осмысленной темы."
+        )
+        try:
+            fact = await asyncio.to_thread(
+                call_groq_with_fallback,
+                [{"role": "user", "content": prompt}],
+                0.3,
+                0.0,
+            )
+            fact = fact.strip().strip("-•. ")
+            if fact and "нет" not in fact.lower()[:6] and len(fact) > 10:
+                self.memory.setdefault("auto_lore", []).append(fact)
+                save_memory(TARGET_CHANNEL, self.memory)
+                print(f"\033[90m[{now_str()}]\033[0m \033[96m[Память #{TARGET_CHANNEL}] Новый факт: {fact}\033[0m", flush=True)
+        except Exception:
+            pass
 
     def build_system_prompt(self) -> str:
         top_words = [k for k, _ in Counter(self.memory["slang"]).most_common(12)]
