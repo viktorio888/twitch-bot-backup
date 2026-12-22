@@ -94,7 +94,7 @@ def check_initial_groq_model() -> str:
             raise e
     raise RuntimeError("Все модели Groq временно в лимите 429")
 
-def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_penalty: float = 0.5) -> str:
+def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_penalty: float = 0.5, max_tokens: int = 350) -> str:
     global ACTIVE_MODEL
     last_err = None
     candidates = get_prioritized_models()
@@ -105,7 +105,7 @@ def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_
                 "messages": messages,
                 "temperature": temperature,
                 "frequency_penalty": frequency_penalty,
-                "max_tokens": 350,
+                "max_tokens": max_tokens,
             }
             if "gpt-oss" in model_name:
                 kwargs["reasoning_effort"] = "low"
