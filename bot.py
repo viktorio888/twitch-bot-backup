@@ -7,7 +7,7 @@ from twitchio.ext import commands
 from config import (
     TARGET_CHANNEL, OFFLINE_CHECK, ONLINE_CHECK, CONTEXT_SIZE,
     MIN_NEW_MSGS, MAX_MSG_AGE_SEC, DEBUG_CONTEXT, STOP_WORDS,
-    RX_MENTION, RX_WORDS, RX_MSG_ID
+    RX_MENTION, RX_WORDS, RX_MSG_ID, RX_URL
 )
 from services import (
     now_str, load_memory, save_memory, check_initial_groq_model,
@@ -91,7 +91,7 @@ class ContextChatBot(commands.Bot):
                 self.timeout_until = datetime.now().timestamp() + 3600
 
     def learn_from_message(self, text: str):
-        clean_for_slang = RX_MENTION.sub("", text)
+        clean_for_slang = RX_MENTION.sub("", RX_URL.sub("", text))
         for w in RX_WORDS.findall(clean_for_slang):
             w_low = w.lower()
             if w_low not in STOP_WORDS:

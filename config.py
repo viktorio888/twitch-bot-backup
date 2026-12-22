@@ -48,5 +48,7 @@ EMOTE_MAP = {
 RX_NON_TEXT = re.compile(r"[^а-яА-ЯёЁa-zA-Z0-9_\s.,!?@:\-]")
 RX_LATIN = re.compile(r"^[a-zA-Z]")
 RX_MENTION = re.compile(r"@\w+")
-RX_WORDS = re.compile(r"[а-яА-ЯёЁa-zA-Z0-9_]{3,}")
+RX_WORDS = re.compile(r"\b[а-яА-ЯёЁ]{3,}\b")
 RX_MSG_ID = re.compile(r"msg-id=([^;\s]+)")
+
+RX_URL = re.compile(r"https?://\S+")
