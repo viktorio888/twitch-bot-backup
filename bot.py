@@ -153,19 +153,14 @@ class ContextChatBot(commands.Bot):
         known_text = "\n".join(f"- {x}" for x in existing) if existing else "пока ничего"
         chat_dump = "\n".join(self.lore_buffer)
         prompt = (
-            f"Уже известные факты о стримере и канале #{TARGET_CHANNEL}:\n{known_text}\n\n"
-            f"Свежие сообщения чата:\n{chat_dump}\n\n"
-            "Выдели ОДИН новый интересный факт о стримере, его вкусах, локальных мемах чата или о том, что происходит на стриме, "
-            "которого ещё нет в списке выше. Напиши его одним коротким предложением по-русски. "
-            "Отвечай словом НЕТ только если в чате был сплошной спам смайлами без единой осмысленной темы."
+            f"Уже известные факты о канале #{TARGET_CHANNEL} (НЕ пересказывай и не развивай их):\n{known_text}\n\n"
+            f"Реальные сообщения зрителей из чата:\n{chat_dump}\n\n"
+            "Задача: найди ОДИН конкретный реальный факт, локальный мем или тему стрима, которые ПРЯМО УПОМИНАЛИСЬ зрителями в сообщениях выше "
+            "и которых ещё нет в списке известных фактов. Строго запрещено выдумывать или домысливать то, чего не было в чате. "
+            "Напиши факт одним коротким предложением по-русски. Если в чате не было ничего нового и конкретного — ответь строго словом: НЕТ"
         )
         try:
-            fact = await asyncio.to_thread(
-                call_groq_with_fallback,
-                [{"role": "user", "content": prompt}],
-                0.3,
-                0.0,
-            )
+            fact = await asyncio.to_thread(call_groq_with_fallback, [{"role": "user", "content": prompt}], 0.2, 0.0)
             fact = fact.strip().strip("-•. ")
             if fact and "нет" not in fact.lower()[:6] and len(fact) > 10:
                 self.memory.setdefault("auto_lore", []).append(fact)
