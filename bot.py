@@ -181,6 +181,8 @@ class ContextChatBot(commands.Bot):
             banned_list = " | ".join(self.recent_bot_replies)
             ban_repeats = f"\nСТРОГО ЗАПРЕЩЕНО повторять или перефразировать твои прошлые сообщения: [{banned_list}]."
 
+        lore_items = self.memory.get("manual_lore", []) + self.memory.get("auto_lore", [])
+        lore_hint = f"\nЗнания о канале и стримере: [{'; '.join(lore_items)}]. Используй их в меру (в 1 из 4 реплик, когда к месту)." if lore_items else ""
         return (
             "Ты обычный живой зритель в чате на Twitch. Прочитай свежие сообщения и отреагируй "
             "ОДНОЙ короткой репликой (до 85 символов) строго на САМЫЕ ПОСЛЕДНИЕ 2-3 сообщения чата (не смешивай их со старыми темами выше, если разговор уже сменился, и не выдумывай значения незнакомых слов — если слово непонятное, лучше пошути или скажи что сам хз). "
@@ -188,7 +190,7 @@ class ContextChatBot(commands.Bot):
             "Пиши разнообразно: не используй имя стримера в каждой фразе, ставь смайлы (ТОЛЬКО глобальные Twitch: "
             "Kappa, LUL, PogChamp, BibleThump, NotLikeThis, 4Head, ResidentSleeper, WutFace, SeemsGood, CoolStoryBob) "
             "только в 1 из 3 сообщений, в остальных пиши чисто текстом без смайлов. Используй простой разговорный сленг чата без сложных книжных слов. Если в конце чата кинули просто смайл (например SipTime или DinoBusted), отвечай на тему разговора чуть выше. "
-            f"{slang_hint}{ban_repeats}"
+            f"{slang_hint}{lore_hint}{ban_repeats}"
         )
 
     async def reply_to_mention(self, user: str, text: str):
