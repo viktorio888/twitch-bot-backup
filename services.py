@@ -77,23 +77,30 @@ def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_
     ordered = [ACTIVE_MODEL] + [m for m in GROQ_MODELS if m != ACTIVE_MODEL]
     for model_name in ordered:
         try:
-            response = ai_client.chat.completions.create(
-                model=model_name,
-                messages=messages,
-                temperature=temperature,
-                frequency_penalty=frequency_penalty,
-                max_tokens=1024,
-            )
+            kwargs = {
+                "model": model_name,
+                "messages": messages,
+                "temperature": temperature,
+                "frequency_penalty": frequency_penalty,
+                "max_tokens": 2048,
+            }
+            if "gpt-oss" in model_name:
+                kwargs["reasoning_effort"] = "low"
+
+            response = ai_client.chat.completions.create(**kwargs)
             raw = response.choices[0].message.content or ""
             clean = raw.split("</" + "think>")[-1].strip().replace("\n", " ")
-            if clean:
-                if model_name != ACTIVE_MODEL:
-                    print(f"[{now_str()}] [API Groq] Лимит 429 у {ACTIVE_MODEL} -> переключился на {model_name}", flush=True)
-                    ACTIVE_MODEL = model_name
-                return fix_twitch_emotes(clean)
+            if not clean:
+                last_err = RuntimeError(f"Модель {model_name} вернула пустой ответ")
+                continue
+            if model_name != ACTIVE_MODEL:
+                print(f"[{now_str()}] [API Groq] Переключился с {ACTIVE_MODEL} на {model_name}", flush=True)
+                ACTIVE_MODEL = model_name
+            return fix_twitch_emotes(clean)
         except Exception as e:
             last_err = e
-            if "429" in str(e) or "rate_limit" in str(e).lower():
+            err_s = str(e).lower()
+            if "429" in err_s or "rate_limit" in err_s or "404" in err_s or "decommissioned" in err_s:
                 continue
             raise e
     raise last_err
