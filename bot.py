@@ -325,6 +325,10 @@ class ContextChatBot(commands.Bot):
                 _, target_delay = self.get_chat_speed_and_delay()
                 continue
 
+            channel = self.get_channel(TARGET_CHANNEL)
+            if not channel:
+                continue
+
             slice_msgs = fresh_msgs[-(8 if speed >= 15 else CONTEXT_SIZE):]
             context_text = "\n".join(slice_msgs)
 
