@@ -1,3 +1,4 @@
+import re
 import asyncio
 import random
 from collections import Counter, deque
@@ -227,6 +228,8 @@ class ContextChatBot(commands.Bot):
                 if not self.is_live or self.is_banned:
                     return
 
+                clean = re.sub(rf"^@{re.escape(user)}[,:\s]*", "", clean, flags=re.IGNORECASE).strip()
+                clean = " ".join(clean.split())
                 reply = f"@{user} {clean}"
                 send_ts = datetime.now().timestamp()
                 await channel.send(reply[:200])
@@ -303,6 +306,9 @@ class ContextChatBot(commands.Bot):
                     0.78,
                     0.2,
                 )
+                if reply:
+                    reply = re.sub(r"^(@\w+)[,:\s]+\1\b", r"\1", reply, flags=re.IGNORECASE)
+                    reply = " ".join(reply.split())
                 if reply and reply.lower() not in [r.lower() for r in self.recent_bot_replies]:
                     send_ts = datetime.now().timestamp()
                     await channel.send(reply[:200])
