@@ -55,6 +55,7 @@ class ContextChatBot(commands.Bot):
         self.is_banned = False
         self.timeout_until = 0.0
         self.api_pause_until = 0.0
+        self.last_debug_pulse = 0.0
         self.last_notice_ts = 0.0
         self.last_notice_reason = ""
         self.last_mention_reply = 0.0
@@ -291,16 +292,34 @@ class ContextChatBot(commands.Bot):
 
         while self.is_live and not self.is_banned:
             await asyncio.sleep(5)
-            if not self.is_live or self.is_banned or datetime.now().timestamp() < max(self.timeout_until, self.api_pause_until):
+            if not self.is_live or self.is_banned:
                 continue
 
             now_ts = datetime.now().timestamp()
+            if now_ts < max(self.timeout_until, self.api_pause_until):
+                if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
+                    self.last_debug_pulse = now_ts
+                    if now_ts < self.api_pause_until:
+                        m, s = divmod(int(self.api_pause_until - now_ts), 60)
+                        print(f"\033[90m[{now_str()}]    [Дебаг] Пауза Groq: {m}м {s}с | Автолор: {self.msgs_since_lore}/100\033[0m", flush=True)
+                    else:
+                        print(f"\033[90m[{now_str()}]    [Дебаг] Мут: {int(self.timeout_until - now_ts)}с\033[0m", flush=True)
+                continue
+
             speed, dynamic_delay = self.get_chat_speed_and_delay()
-            if now_ts - last_action_ts < min(target_delay, dynamic_delay):
+            eff_delay = min(target_delay, dynamic_delay)
+            if now_ts - last_action_ts < eff_delay:
+                if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
+                    self.last_debug_pulse = now_ts
+                    wl = max(0, int(eff_delay - (now_ts - last_action_ts)))
+                    print(f"\033[90m[{now_str()}]    [Дебаг] Жду: кд {wl}с ({speed}/мин) | Реплик: {self.new_messages_count}/{MIN_NEW_MSGS} | Автолор: {self.msgs_since_lore}/100\033[0m", flush=True)
                 continue
 
             fresh_msgs = self.get_fresh_context()
             if self.new_messages_count < MIN_NEW_MSGS or len(fresh_msgs) < MIN_NEW_MSGS:
+                if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
+                    self.last_debug_pulse = now_ts
+                    print(f"\033[90m[{now_str()}]    [Дебаг] Мало реплик: {self.new_messages_count}/{MIN_NEW_MSGS} (буфер {len(fresh_msgs)}) | Автолор: {self.msgs_since_lore}/100\033[0m", flush=True)
                 last_action_ts = now_ts
                 _, target_delay = self.get_chat_speed_and_delay()
                 continue
