@@ -12,7 +12,7 @@ from config import (
 from services import (
     now_str, load_memory, save_memory, check_initial_groq_model,
     call_groq_with_fallback, ensure_valid_chat_token,
-    get_app_access_token, is_channel_live, check_can_chat_on_channel
+    get_app_access_token, get_stream_info, check_can_chat_on_channel
 )
 
 NICK_COLORS = ["\033[96m", "\033[94m", "\033[95m", "\033[93m", "\033[92m"]
@@ -57,6 +57,7 @@ class ContextChatBot(commands.Bot):
         self.last_notice_reason = ""
         self.last_mention_reply = 0.0
         self.memory = load_memory(TARGET_CHANNEL)
+        self.current_category = ""
         self.msgs_since_save = 0
 
     async def event_ready(self):
@@ -75,7 +76,7 @@ class ContextChatBot(commands.Bot):
             print(f"[{now_str()}] [БАН] Аккаунт забанен на #{TARGET_CHANNEL}! Останавливаюсь.", flush=True)
             self.is_banned = True
             save_memory(TARGET_CHANNEL, self.memory)
-            await self.close()
+            self.loop.create_task(self.close())
         elif msg_id == "msg_timedout":
             print(f"[{now_str()}] [ТАЙМАУТ] Мут в чате #{TARGET_CHANNEL}. Пауза 10 минут.", flush=True)
             self.timeout_until = datetime.now().timestamp() + 600
@@ -282,19 +283,24 @@ class ContextChatBot(commands.Bot):
 
 async def main():
     bot, bot_task = None, None
+    banned_channels = set()
     async with aiohttp.ClientSession() as session:
         app_token = await get_app_access_token(session)
         while True:
             try:
-                live = await is_channel_live(session, app_token, TARGET_CHANNEL)
+                live, category, title = await get_stream_info(session, app_token, TARGET_CHANNEL)
             except PermissionError:
                 app_token = await get_app_access_token(session)
-                live = await is_channel_live(session, app_token, TARGET_CHANNEL)
+                live, category, title = await get_stream_info(session, app_token, TARGET_CHANNEL)
             except Exception as e:
                 print(f"[{now_str()}] [Ошибка проверки статуса]: {e}", flush=True)
-                live = False
+                live, category, title = False, "", ""
 
-            if live and bot is None:
+            if bot is not None and bot.is_banned:
+                banned_channels.add(TARGET_CHANNEL.lower())
+                bot, bot_task = None, None
+
+            if live and bot is None and TARGET_CHANNEL.lower() not in banned_channels:
                 chat_token = await ensure_valid_chat_token(session)
                 can_chat, reason = await check_can_chat_on_channel(session, app_token, chat_token, TARGET_CHANNEL)
                 if not can_chat:
@@ -312,8 +318,10 @@ async def main():
                     await asyncio.sleep(ONLINE_CHECK)
                     continue
 
-                print(f"[{now_str()}] [Монитор] Канал {TARGET_CHANNEL} ОНЛАЙН ({reason})! Запускаю бота...", flush=True)
+                cat_label = category or "Без категории"
+                print(f"[{now_str()}] [Монитор] Канал {TARGET_CHANNEL} ОНЛАЙН [{cat_label}] ({reason})! Запускаю бота...", flush=True)
                 bot = ContextChatBot(chat_token)
+                bot.current_category = category
                 bot.is_live = True
                 bot_task = asyncio.create_task(bot.start())
             elif not live and bot is not None:
@@ -327,9 +335,17 @@ async def main():
             else:
                 if live and bot is not None:
                     await ensure_valid_chat_token(session)
+                    if category and category != bot.current_category:
+                        print(f"[{now_str()}] [Категория] Сменилась на: {category}", flush=True)
+                        bot.current_category = category
                 wait_sec = ONLINE_CHECK if live else OFFLINE_CHECK
                 next_check = (datetime.now() + timedelta(seconds=wait_sec)).strftime("%H:%M:%S")
-                st = f"ОНЛАЙН (буфер: {len(bot.chat_history)}/{CONTEXT_SIZE}, отправлено: {bot.total_sent})" if (live and bot) else "ОФФЛАЙН"
+                if TARGET_CHANNEL.lower() in banned_channels:
+                    st = "В БАНЕ (вход остановлен)"
+                elif live and bot:
+                    st = f"ОНЛАЙН [{bot.current_category or 'Без категории'}] (буфер: {len(bot.chat_history)}/{CONTEXT_SIZE}, отправлено: {bot.total_sent})"
+                else:
+                    st = "ОФФЛАЙН"
                 print(f"[{now_str()}] [Монитор] Статус {TARGET_CHANNEL}: {st}. Проверка в {next_check}.", flush=True)
             await asyncio.sleep(ONLINE_CHECK if live else OFFLINE_CHECK)
 

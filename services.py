@@ -140,13 +140,17 @@ async def get_app_access_token(session: aiohttp.ClientSession) -> str:
     async with session.post(url, params=params) as resp:
         return (await resp.json())["access_token"]
 
-async def is_channel_live(session: aiohttp.ClientSession, app_token: str, channel: str) -> bool:
+async def get_stream_info(session: aiohttp.ClientSession, app_token: str, channel: str) -> tuple[bool, str, str]:
     url = "https://" + "api." + "twitch.tv" + f"/helix/streams?user_login={channel.lower()}"
     headers = {"Client-ID": APP_CLIENT_ID, "Authorization": f"Bearer {app_token}"}
     async with session.get(url, headers=headers) as resp:
         if resp.status == 401:
             raise PermissionError("Token expired")
-        return len((await resp.json()).get("data", [])) > 0
+        streams = (await resp.json()).get("data", [])
+        if not streams:
+            return False, "", ""
+        st = streams[0]
+        return True, st.get("game_name", ""), st.get("title", "")
 
 async def check_can_chat_on_channel(session: aiohttp.ClientSession, app_token: str, chat_token_raw: str, channel_login: str) -> tuple[bool, str]:
     clean_token = chat_token_raw.replace("oauth:", "")
