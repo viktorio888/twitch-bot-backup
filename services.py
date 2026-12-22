@@ -49,9 +49,8 @@ def save_memory(channel: str, mem: dict):
         json.dump(mem, f, ensure_ascii=False, indent=2)
 
 RX_BAD_WORDS = re.compile(
-    r"\b(бля\w*|еба\w*|ёба\w*|хуй\w*|хуе\w*|хуя\w*|пизд\w*|сука\w*|наху\w*|поху\w*|"
-    r"пидор\w*|пидар\w*|педик\w*|гомик\w*|негр\w*|нигер\w*|нигг\w*|хач\w*|чурк\w*|жид\w*|даун\w*|аутист\w*|хохл\w*|хохол\w*|кацап\w*|москал\w*|"
-    r"nigg\w*|fagg\w*|fag\b|retard\w*|kike\w*|chink\w*|tranny\w*|cunt\w*|whore\w*|slut\w*|kys\b)\b",
+    r"\b(пидор\w*|пидар\w*|педик\w*|гомик\w*|негр\w*|нигер\w*|нигг\w*|хач\w*|чурк\w*|жид\w*|даун\w*|аутист\w*|хохл\w*|хохол\w*|кацап\w*|москал\w*|"
+    r"nigg\w*|fagg\w*|fag\b|retard\w*|kike\w*|chink\w*|tranny\w*|kys\b)\b",
     re.IGNORECASE
 )
 
