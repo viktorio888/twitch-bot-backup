@@ -300,10 +300,11 @@ class ContextChatBot(commands.Bot):
                 if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
                     self.last_debug_pulse = now_ts
                     if now_ts < self.api_pause_until:
-                        m, s = divmod(int(self.api_pause_until - now_ts), 60)
-                        print(f"\033[90m[{now_str()}]    [Дебаг] Пауза Groq: {m}м {s}с | Автолор: {self.msgs_since_lore}/100\033[0m", flush=True)
+                        rem = int(self.api_pause_until - now_ts)
+                        print(f"\033[90m[{now_str()}]    [Дебаг] КД {rem}с — пауза по лимитам Groq\033[0m", flush=True)
                     else:
-                        print(f"\033[90m[{now_str()}]    [Дебаг] Мут: {int(self.timeout_until - now_ts)}с\033[0m", flush=True)
+                        rem = int(self.timeout_until - now_ts)
+                        print(f"\033[90m[{now_str()}]    [Дебаг] КД {rem}с — временный мут\033[0m", flush=True)
                 continue
 
             speed, dynamic_delay = self.get_chat_speed_and_delay()
@@ -312,20 +313,16 @@ class ContextChatBot(commands.Bot):
                 if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
                     self.last_debug_pulse = now_ts
                     wl = max(0, int(eff_delay - (now_ts - last_action_ts)))
-                    print(f"\033[90m[{now_str()}]    [Дебаг] Жду: кд {wl}с ({speed}/мин) | Реплик: {self.new_messages_count}/{MIN_NEW_MSGS} | Автолор: {self.msgs_since_lore}/100\033[0m", flush=True)
+                    print(f"\033[90m[{now_str()}]    [Дебаг] КД {wl}с — жду таймер (темп {speed}/мин)\033[0m", flush=True)
                 continue
 
             fresh_msgs = self.get_fresh_context()
             if self.new_messages_count < MIN_NEW_MSGS or len(fresh_msgs) < MIN_NEW_MSGS:
                 if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
                     self.last_debug_pulse = now_ts
-                    print(f"\033[90m[{now_str()}]    [Дебаг] Мало реплик: {self.new_messages_count}/{MIN_NEW_MSGS} (буфер {len(fresh_msgs)}) | Автолор: {self.msgs_since_lore}/100\033[0m", flush=True)
+                    print(f"\033[90m[{now_str()}]    [Дебаг] КД 0с — мало реплик в чате ({self.new_messages_count}/{MIN_NEW_MSGS})\033[0m", flush=True)
                 last_action_ts = now_ts
                 _, target_delay = self.get_chat_speed_and_delay()
-                continue
-
-            channel = self.get_channel(TARGET_CHANNEL)
-            if not channel:
                 continue
 
             slice_msgs = fresh_msgs[-(8 if speed >= 15 else CONTEXT_SIZE):]
