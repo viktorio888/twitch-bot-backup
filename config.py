@@ -47,7 +47,7 @@ EMOTE_MAP = {
     "vohiyo": "VoHiYo", "smorc": "SMOrc", "babyrage": "BabyRage", "jebaited": "Jebaited"
 }
 
-RX_NON_TEXT = re.compile(r"[^\w\s.,!?@:\-а-яА-ЯёЁa-zA-Z0-9_]")
+RX_NON_TEXT = re.compile(r"[^а-яА-ЯёЁa-zA-Z0-9_\s.,!?@:\-]")
 RX_LATIN = re.compile(r"^[a-zA-Z]")
 RX_MENTION = re.compile(r"@\w+")
 RX_WORDS = re.compile(r"[а-яА-ЯёЁa-zA-Z0-9_]{3,}")
