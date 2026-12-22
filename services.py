@@ -66,7 +66,8 @@ def check_initial_groq_model() -> str:
             ACTIVE_MODEL = model_name
             return model_name
         except Exception as e:
-            if "429" in str(e) or "rate_limit" in str(e).lower():
+            err_s = str(e).lower()
+            if any(k in err_s for k in ["429", "rate_limit", "404", "does not exist", "decommissioned"]):
                 continue
             raise e
     raise RuntimeError("Все модели Groq исчерпали лимит или недоступны")

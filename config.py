@@ -22,9 +22,7 @@ DEBUG_CONTEXT = True
 GROQ_MODELS = [
     "qwen/qwen3.8-27b",
     "openai/gpt-oss-120b",
-    "llama-3.3-70b-versatile",
     "openai/gpt-oss-20b",
-    "llama-3.1-8b-instant",
 ]
 
 STOP_WORDS = {
