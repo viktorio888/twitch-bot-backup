@@ -117,8 +117,6 @@ class ContextChatBot(commands.Bot):
         if self.msgs_since_save >= 40:
             save_memory(TARGET_CHANNEL, self.memory)
             self.msgs_since_save = 0
-        self.lore_buffer = deque(maxlen=50)
-        self.msgs_since_lore = 0
 
     async def event_message(self, message):
         if message.echo or not message.author:
@@ -132,6 +130,11 @@ class ContextChatBot(commands.Bot):
         self.chat_history.append((now_ts, f"{message.author.name}: {text}"))
         self.new_messages_count += 1
         self.learn_from_message(text)
+        self.lore_buffer.append(f"{message.author.name}: {text}")
+        self.msgs_since_lore += 1
+        if self.msgs_since_lore >= 45:
+            self.msgs_since_lore = 0
+            self.loop.create_task(self.extract_channel_lore())
 
         bot_nick = (self.nick or "doni_love_bayanist").lower()
         if bot_nick in text.lower() and (now_ts - self.last_mention_reply >= 15):
