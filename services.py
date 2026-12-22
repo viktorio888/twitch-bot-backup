@@ -93,26 +93,8 @@ def get_prioritized_models() -> list[str]:
 
 def check_initial_groq_model() -> str:
     global ACTIVE_MODEL
-    for model_name in get_prioritized_models():
-        try:
-            ai_client.chat.completions.create(
-                model=model_name,
-                messages=[{"role": "user", "content": "hi"}],
-                max_tokens=1,
-            )
-            MODEL_COOLDOWNS.pop(model_name, None)
-            ACTIVE_MODEL = model_name
-            return model_name
-        except Exception as e:
-            err_s = str(e).lower()
-            if "429" in err_s or "rate_limit" in err_s:
-                MODEL_COOLDOWNS[model_name] = time.time() + COOLDOWN_SEC
-                continue
-            if any(k in err_s for k in ["404", "does not exist", "decommissioned"]):
-                MODEL_COOLDOWNS[model_name] = time.time() + 86400
-                continue
-            raise e
-    raise RuntimeError("Все модели Groq временно в лимите 429")
+    ACTIVE_MODEL = get_prioritized_models()[0]
+    return ACTIVE_MODEL
 
 def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_penalty: float = 0.5, max_tokens: int = 350) -> str:
     global ACTIVE_MODEL

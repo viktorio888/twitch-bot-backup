@@ -330,7 +330,19 @@ class ContextChatBot(commands.Bot):
                             print(f"\033[90m   ↳ Контекст (последние 3): {trig}\033[0m", flush=True)
             except Exception as e:
                 last_action_ts = datetime.now().timestamp()
-                print(f"[{now_str()}] Бот ({self.nick}) Error (Groq API): {e}", flush=True)
+                err_txt = str(e)
+                if "429" in err_txt or "rate limit" in err_txt.lower():
+                    m_wait = re.search(r"try again in (?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?", err_txt)
+                    wait_sec = 900
+                    if m_wait and (m_wait.group(1) or m_wait.group(2)):
+                        mins = int(m_wait.group(1) or 0)
+                        secs = float(m_wait.group(2) or 0)
+                        wait_sec = max(60, int(mins * 60 + secs) + 5)
+                    self.api_pause_until = datetime.now().timestamp() + wait_sec
+                    wake_time = datetime.fromtimestamp(self.api_pause_until).strftime("%H:%M:%S")
+                    print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) Pause: квота Groq исчерпана, жду сброса до {wake_time}\033[0m", flush=True)
+                else:
+                    print(f"\033[90m[{now_str()}]\033[0m \033[1;91mБот ({self.nick}) Error (Groq API): {e}\033[0m", flush=True)
 
 async def main():
     bot, bot_task = None, None
