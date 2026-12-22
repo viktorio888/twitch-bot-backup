@@ -46,16 +46,36 @@ def save_memory(channel: str, mem: dict):
     with open(get_memory_path(channel), "w", encoding="utf-8") as f:
         json.dump(mem, f, ensure_ascii=False, indent=2)
 
-RX_BAD_WORDS = re.compile(r"\b(бля\w*|еба\w*|ёба\w*|хуй\w*|хуе\w*|хуя\w*|пизд\w*|сука\w*|наху\w*|поху\w*)\b", re.IGNORECASE)
+RX_BAD_WORDS = re.compile(
+    r"\b(бля\w*|еба\w*|ёба\w*|хуй\w*|хуе\w*|хуя\w*|пизд\w*|сука\w*|наху\w*|поху\w*|"
+    r"пидор\w*|пидар\w*|педик\w*|гомик\w*|негр\w*|нигер\w*|нигг\w*|хач\w*|чурк\w*|жид\w*|даун\w*|аутист\w*|хохл\w*|хохол\w*|кацап\w*|москал\w*|"
+    r"nigg\w*|fagg\w*|fag\b|retard\w*|kike\w*|chink\w*|tranny\w*|cunt\w*|whore\w*|slut\w*|kys\b)\b",
+    re.IGNORECASE
+)
+
+LEET_MAP = str.maketrans({
+    "0": "о", "1": "и", "3": "е", "4": "а", "6": "б", "@": "а", "$": "s"
+})
+
+def contains_tos_banword(text: str) -> bool:
+    low = text.lower()
+    # Проверяем исходный текст и нормализованный (без цифр-заменителей и лишних пробелов)
+    norm_ru = low.translate(LEET_MAP)
+    compact = re.sub(r"[\s._\-*]+", "", norm_ru)
+    for variant in (low, norm_ru, compact):
+        if RX_BAD_WORDS.search(variant):
+            return True
+    return False
 
 def fix_twitch_emotes(text: str) -> str:
-    text = RX_BAD_WORDS.sub("", text)
+    # Если обнаружен жёсткий банворд Twitch — полностью блокируем отправку сообщения
+    if contains_tos_banword(text):
+        return ""
     text = RX_NON_TEXT.sub("", text)
     words = text.split()
     fixed = []
     for w in words:
         token = EMOTE_MAP[w.lower()] if w.lower() in EMOTE_MAP else w.lower()
-        # Не даём повторять одно и то же слово/смайл дважды подряд
         if not fixed or fixed[-1].lower() != token.lower():
             fixed.append(token)
     res = " ".join(fixed)
