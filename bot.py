@@ -54,6 +54,7 @@ class ContextChatBot(commands.Bot):
         self.is_live = False
         self.is_banned = False
         self.timeout_until = 0.0
+        self.api_pause_until = 0.0
         self.last_notice_ts = 0.0
         self.last_notice_reason = ""
         self.last_mention_reply = 0.0
@@ -133,7 +134,7 @@ class ContextChatBot(commands.Bot):
         self.learn_from_message(text)
         self.lore_buffer.append(f"{message.author.name}: {text}")
         self.msgs_since_lore += 1
-        if self.msgs_since_lore >= 45:
+        if self.msgs_since_lore >= 100:
             self.msgs_since_lore = 0
             self.loop.create_task(self.extract_channel_lore())
 
@@ -245,10 +246,10 @@ class ContextChatBot(commands.Bot):
         now_ts = datetime.now().timestamp()
         msgs_last_min = sum(1 for ts, _ in self.chat_history if now_ts - ts <= 60)
         if msgs_last_min >= 15:
-            return msgs_last_min, random.randint(55, 85)
+            return msgs_last_min, random.randint(70, 110)
         elif msgs_last_min >= 5:
-            return msgs_last_min, random.randint(110, 160)
-        return msgs_last_min, random.randint(180, 260)
+            return msgs_last_min, random.randint(150, 220)
+        return msgs_last_min, random.randint(270, 420)
 
     async def chatter_loop(self):
         await self.wait_for_ready()
@@ -257,7 +258,7 @@ class ContextChatBot(commands.Bot):
 
         while self.is_live and not self.is_banned:
             await asyncio.sleep(5)
-            if not self.is_live or self.is_banned or datetime.now().timestamp() < self.timeout_until:
+            if not self.is_live or self.is_banned or datetime.now().timestamp() < max(self.timeout_until, self.api_pause_until):
                 continue
 
             now_ts = datetime.now().timestamp()
