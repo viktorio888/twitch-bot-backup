@@ -397,7 +397,13 @@ class ContextChatBot(commands.Bot):
                 else:
                     print(f"\033[90m[{now_str()}]\033[0m \033[1;91mБот ({self.nick}) Error (Groq API): {e}\033[0m", flush=True)
 
+def _ignore_ws_cancel(loop, context):
+    if isinstance(context.get("exception"), asyncio.CancelledError):
+        return
+    loop.default_exception_handler(context)
+
 async def main():
+    asyncio.get_running_loop().set_exception_handler(_ignore_ws_cancel)
     bot, bot_task = None, None
     banned_channels = set()
     async with aiohttp.ClientSession() as session:
