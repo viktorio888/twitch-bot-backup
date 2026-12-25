@@ -81,6 +81,9 @@ class ContextChatBot(commands.Bot):
         self.msgs_since_lore = 0
 
     async def event_ready(self):
+        if self.is_leader and self.memory.get("auto_lore"):
+            self.memory["auto_lore"] = []
+            save_memory(TARGET_CHANNEL, self.memory)
         self.connected_at = datetime.now()
         print(
             f"[{now_str()}] Подключен как {self.nick} [{self.role_name}] к #{TARGET_CHANNEL} "
@@ -193,7 +196,10 @@ class ContextChatBot(commands.Bot):
             self.check_personal_reaction(text)
         self.lore_buffer.append(f"{message.author.name}: {text}")
         self.msgs_since_lore += 1
-        if self.msgs_since_lore >= 100:
+        if self.msgs_since_lore >= 35:
+            # Затухание старого сленга, чтобы свежие слова стрима сразу выходили в топ
+            decayed = {k: round(v * 0.8, 2) for k, v in self.memory.get("slang", {}).items() if v * 0.8 >= 0.9}
+            self.memory["slang"] = decayed
             self.msgs_since_lore = 0
             self.loop.create_task(self.extract_channel_lore())
 
@@ -390,7 +396,7 @@ class ContextChatBot(commands.Bot):
                     "короткий осмысленный комментарий или лёгкий вопрос по его сообщению (до 85 символов):"
                 )
             else:
-                prompt = f"Последние сообщения чата:\n{context_text}\n\nТвоя короткая реплика на самое последнее:"
+                prompt = f"Последние сообщения чата:\n{context_text}\n\nОтветь строго на самую свежую тему из последних 2-3 сообщений выше (не выдумывай ничего от себя):"
             try:
                 reply = await asyncio.to_thread(
                     call_groq_with_fallback,
