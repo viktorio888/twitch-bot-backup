@@ -234,7 +234,7 @@ async def check_can_chat_on_channel(session: aiohttp.ClientSession, app_token: s
     return True, "чат открыт для всех"
 
 
-ACCOUNTS_FILE = os.path.join(BASE_DIR, "accounts.json")
+ACCOUNTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "accounts.json")
 
 def load_accounts() -> list[dict]:
     if os.path.exists(ACCOUNTS_FILE):
