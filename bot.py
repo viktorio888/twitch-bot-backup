@@ -1,3 +1,4 @@
+import time
 import re
 import asyncio
 import random
@@ -47,7 +48,7 @@ GROUP_STATE = {
     "api_pause_until": 0.0,
     "bot_nicks": set(),
     "leader_nick": "",
-    "last_summary_ts": 0.0,
+    "last_summary_ts": time.time(),
     "active_map": {},
 }
 
@@ -91,7 +92,7 @@ class ContextChatBot(commands.Bot):
             save_memory(TARGET_CHANNEL, self.memory)
         self.connected_at = datetime.now()
         sn = (self.nick or self.acc["nick"])[:10]
-        print(f"\033[90m[{now_str()}]\033[0m \033[1;96m[{(self.nick or self.acc['nick'])[:10]}|{self.role_name}] В чате #{TARGET_CHANNEL}\033[0m", flush=True)
+        print(f"\033[90m[{now_str()}]\033[0m \033[1;96m[{(self.nick or self.acc['nick'])[:10]}|{self.role_name}] Вошёл в #{TARGET_CHANNEL}\033[0m", flush=True)
         self.loop.create_task(self.chatter_loop())
 
     async def event_raw_notice(self, data: str):
@@ -366,13 +367,13 @@ class ContextChatBot(commands.Bot):
 
             speed, dynamic_delay = self.get_chat_speed_and_delay()
             eff_delay = min(target_delay, dynamic_delay)
-            if DEBUG_CONTEXT and self.is_leader and (now_ts - GROUP_STATE["last_summary_ts"] >= 120):
+            if DEBUG_CONTEXT and self.is_leader and (now_ts - GROUP_STATE["last_summary_ts"] >= 180):
                 GROUP_STATE["last_summary_ts"] = now_ts
                 m_short = srv_mod.ACTIVE_MODEL.split("/")[-1]
                 cat_s = self.current_category or "Без категории"
                 amap = GROUP_STATE.get("active_map", {})
                 st_list = ", ".join(f"{n[:10]}:{b.total_sent}" for n, (b, _) in amap.items()) or "нет"
-                print(f"\033[90m[{now_str()}]\033[0m \033[94m[Сводка #{TARGET_CHANNEL}] {cat_s} | темп {speed}/мин | буфер {len(self.chat_history)} | {m_short} | отпр: {st_list}\033[0m", flush=True)
+                print(f"\033[90m[{now_str()}]\033[0m \033[94m--- Сводка #{TARGET_CHANNEL} [{cat_s}] | Темп: {speed}/мин | Буфер: {len(self.chat_history)} | Модель: {m_short} | Отпр: {st_list} ---\033[0m", flush=True)
 
             if now_ts - last_action_ts < eff_delay:
                 if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
@@ -530,7 +531,6 @@ async def main():
                     b_task = asyncio.create_task(b_obj.start())
                     active_bots[nick] = (b_obj, b_task)
                     role_tag = f"{acc.get('role')}" if is_leader else acc.get("role")
-                    print(f"[{now_str()}] [Старт] {nick} [{role_tag}] -> #{TARGET_CHANNEL} ({reason}) | Модель: {ready_model}", flush=True)
                     await asyncio.sleep(random.uniform(3.0, 7.0))
 
                 for nick, (b_obj, _) in active_bots.items():
