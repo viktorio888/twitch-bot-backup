@@ -273,7 +273,7 @@ class ContextChatBot(commands.Bot):
             self.last_mention_reply = now_ts
             self.loop.create_task(self.reply_to_mention(message.author.name, text))
 
-        if self.is_leader:
+        if self.is_leader and author not in _INIT_BOT_NICKS:
             print(f"\033[90m[{now_str()}]\033[0m {color_nick(message.author.name)}: {text}", flush=True)
 
     def pick_anchor_and_rhythm(self, fresh_msgs: list[str]) -> tuple[str, str]:
@@ -538,9 +538,7 @@ class ContextChatBot(commands.Bot):
                     f"Фон чата:\n{context_text}\n\n"
                     f"Главная реплика зрителя, за которую стоит зацепиться: {anchor_msg}\n"
                     f"{speech_rhythm}\n"
-                    "Сначала в 1 короткой фразе прикинь суть происходящего в формате:\n"
-                    "[МЫСЛЬ] <оценка ситуации>\n"
-                    "[ОТВЕТ] <твоя живая реплика в чат>"
+                    "Про себя оцени суть происходящего и напиши ТОЛЬКО саму финальную реплику в чат (без пояснений и тегов):"
                 )
             try:
                 reply = await asyncio.to_thread(
