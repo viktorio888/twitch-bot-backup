@@ -171,7 +171,6 @@ def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_
                 _set_cd(model_name, time.time() + 86400)
                 continue
             raise e
-    print(f"\033[90m[{now_str()}]\033[0m \033[1;91m[Лимиты API] Все модели Groq временно исчерпаны!\033[0m", flush=True)
     raise last_err
 
 async def ensure_valid_chat_token(session: aiohttp.ClientSession) -> str:

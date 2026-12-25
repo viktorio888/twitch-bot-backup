@@ -462,7 +462,8 @@ class ContextChatBot(commands.Bot):
                 continue
 
             now_ts = datetime.now().timestamp()
-            eff_api_pause = max(self.api_pause_until, GROUP_STATE['api_pause_until'])
+            _sh_pause = _sync_read_write(lambda d: d.get("api_pause_until", 0.0))
+            eff_api_pause = max(self.api_pause_until, GROUP_STATE['api_pause_until'], _sh_pause)
             if now_ts < max(self.timeout_until, eff_api_pause):
                 if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
                     self.last_debug_pulse = now_ts
@@ -594,6 +595,8 @@ class ContextChatBot(commands.Bot):
                         wait_sec = max(60, int(mins * 60 + secs) + 5)
                     self.api_pause_until = datetime.now().timestamp() + wait_sec
                     GROUP_STATE['api_pause_until'] = self.api_pause_until
+                    _p_ts = self.api_pause_until
+                    _sync_read_write(lambda d: d.update({"api_pause_until": max(d.get("api_pause_until", 0.0), _p_ts)}))
                     wake_time = datetime.fromtimestamp(self.api_pause_until).strftime("%H:%M:%S")
                     print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) Pause: квота Groq исчерпана, жду сброса до {wake_time}\033[0m", flush=True)
                 else:
