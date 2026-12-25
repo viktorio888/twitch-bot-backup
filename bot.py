@@ -269,7 +269,7 @@ class ContextChatBot(commands.Bot):
 
         bot_nick = (self.nick or "doni_love_bayanist").lower()
         clean_no_nick = re.sub(r"@\w+", "", text).strip()
-        if bot_nick in text.lower() and len(clean_no_nick) >= 3 and (now_ts - self.last_mention_reply >= 20):
+        if author not in {a["nick"].lower() for a in load_accounts()} and bot_nick in text.lower() and len(clean_no_nick) >= 3 and (now_ts - self.last_mention_reply >= 20):
             self.last_mention_reply = now_ts
             self.loop.create_task(self.reply_to_mention(message.author.name, text))
 
@@ -443,6 +443,7 @@ class ContextChatBot(commands.Bot):
             print(f"\033[90m[{now_str()}]\033[0m \033[1;91mБот ({self.nick}) Error (ответ на упоминание): {e}\033[0m", flush=True)
 
     def get_chat_speed_and_delay(self) -> tuple[int, int]:
+        return 10, random.randint(15, 25)  # FAST_TEST_MODE
         now_ts = datetime.now().timestamp()
         msgs_last_min = sum(1 for ts, _ in self.chat_history if now_ts - ts <= 60)
         if msgs_last_min >= 15:
@@ -496,7 +497,7 @@ class ContextChatBot(commands.Bot):
                 continue
 
             fresh_msgs = self.get_fresh_context()
-            if self.new_messages_count < MIN_NEW_MSGS or len(fresh_msgs) < MIN_NEW_MSGS:
+            if self.new_messages_count < 1 or len(fresh_msgs) < MIN_NEW_MSGS:
                 if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
                     self.last_debug_pulse = now_ts
                     sn = (self.nick or self.acc["nick"])[:10]; m_short = srv_mod.ACTIVE_MODEL.split("/")[-1]
@@ -509,12 +510,12 @@ class ContextChatBot(commands.Bot):
                 if now_ts - d.get("last_post_ts", 0.0) < d.get("min_gap", 45):
                     return False
                 d["last_post_ts"] = now_ts
-                d["min_gap"] = random.randint(45, 75)
+                d["min_gap"] = 20
                 return True
             if not _sync_read_write(_try_book):
                 continue
             GROUP_STATE['last_post_ts'] = now_ts
-            GROUP_STATE['min_gap'] = random.randint(45, 75)
+            GROUP_STATE['min_gap'] = 20
             channel = self.get_channel(TARGET_CHANNEL)
             if not channel:
                 continue
@@ -528,7 +529,7 @@ class ContextChatBot(commands.Bot):
             for line in slice_msgs[-5:]:
                 if ": " in line:
                     author_name = line.split(": ", 1)[0].strip()
-                    if author_name.lower() != bot_nick_low and author_name.lower() not in GROUP_STATE['bot_nicks'] and author_name not in recent_authors:
+                    if author_name.lower() != bot_nick_low and author_name.lower() not in {a["nick"].lower() for a in load_accounts()} and author_name not in recent_authors:
                         recent_authors.append(author_name)
 
             if recent_authors and random.random() < 0.30:
