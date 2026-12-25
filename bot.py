@@ -94,7 +94,7 @@ class ContextChatBot(commands.Bot):
             save_memory(TARGET_CHANNEL, self.memory)
         self.connected_at = datetime.now()
         sn = (self.nick or self.acc["nick"])[:10]
-        print(f"\033[90m[{now_str()}]\033[0m \033[1;96m[{(self.nick or self.acc['nick'])[:10]}|{self.role_name}] Вошёл в #{TARGET_CHANNEL}\033[0m", flush=True)
+        print(f"\033[90m[{now_str()}]\033[0m \033[96m+ {self.nick} ({self.role_name})\033[0m", flush=True)
         self.loop.create_task(self.chatter_loop())
 
     async def event_raw_notice(self, data: str):
@@ -375,7 +375,7 @@ class ContextChatBot(commands.Bot):
                 cat_s = self.current_category or "Без категории"
                 amap = GROUP_STATE.get("active_map", {})
                 st_list = ", ".join(f"{n[:10]}:{b.total_sent}" for n, (b, _) in amap.items()) or "нет"
-                print(f"\033[90m[{now_str()}]\033[0m \033[94m--- Сводка #{TARGET_CHANNEL} [{cat_s}] | Темп: {speed}/мин | Буфер: {len(self.chat_history)} | Модель: {m_short} | Отпр: {st_list} ---\033[0m", flush=True)
+                print(f"\033[90m[{now_str()}]\033[0m \033[94m=== #{TARGET_CHANNEL} | темп {speed}/мин | {m_short} | {st_list} ===\033[0m", flush=True)
 
             if now_ts - last_action_ts < eff_delay:
                 if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
@@ -383,7 +383,7 @@ class ContextChatBot(commands.Bot):
                     wl = max(0, int(eff_delay - (now_ts - last_action_ts)))
                     sn = (self.nick or self.acc["nick"])[:10]; m_short = srv_mod.ACTIVE_MODEL.split("/")[-1]; gap_rem = max(0, int(GROUP_STATE["min_gap"] - (now_ts - GROUP_STATE["last_post_ts"])))
                     gap_str = f" (эстафета {gap_rem}с)" if gap_rem > 0 else ""
-                    print(f"\033[90m[{now_str()}] [{sn}|{self.role_name}] КД {wl}с{gap_str}\033[0m", flush=True)
+                    print(f"\033[90m[{now_str()}] ~ {self.nick}: КД {wl}с{gap_str}\033[0m", flush=True)
                 continue
 
             fresh_msgs = self.get_fresh_context()
@@ -455,10 +455,7 @@ class ContextChatBot(commands.Bot):
                         GROUP_STATE['min_gap'] = random.randint(35, 65)
                         last_action_ts = datetime.now().timestamp()
                         _, target_delay = self.get_chat_speed_and_delay()
-                        print(f"\033[90m[{now_str()}]\033[0m \033[1;92m[{self.nick}|{self.role_name}] [{self.nick} | {self.role_name}] Доставлено в чат ({speed}/мин): {reply}\033[0m", flush=True)
-                        if DEBUG_CONTEXT:
-                            trig = " // ".join(fresh_msgs[-3:])
-                            print(f"\033[90m   ↳ Контекст (последние 3): {trig}\033[0m", flush=True)
+                        print(f"\033[90m[{now_str()}]\033[0m \033[1;92m>> [{self.nick} | {self.role_name}]: {reply}\033[0m", flush=True)
             except Exception as e:
                 last_action_ts = datetime.now().timestamp()
                 err_txt = str(e)
