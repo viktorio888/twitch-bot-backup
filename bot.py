@@ -46,11 +46,14 @@ GROUP_STATE = {
     "min_gap": 40,
     "api_pause_until": 0.0,
     "bot_nicks": set(),
+    "leader_nick": "",
 }
 
 class ContextChatBot(commands.Bot):
     def __init__(self, account: dict, is_leader: bool = False):
         self.acc = account
+        if is_leader:
+            GROUP_STATE['leader_nick'] = account['nick'].lower()
         self.is_leader = is_leader
         self.role_name = account.get("role", "joker")
         self.role_prompt = account.get("role_prompt", "")
@@ -95,6 +98,8 @@ class ContextChatBot(commands.Bot):
         if msg_id == "msg_banned":
             print(f"[{now_str()}] [БАН] Аккаунт забанен на #{TARGET_CHANNEL}! Останавливаюсь.", flush=True)
             self.is_banned = True
+            if self.is_leader:
+                GROUP_STATE['leader_nick'] = ''
             save_bot_style(TARGET_CHANNEL, self.acc["nick"], self.style_memory)
             self.loop.create_task(self.close())
         elif msg_id == "msg_timedout":
@@ -177,6 +182,10 @@ class ContextChatBot(commands.Bot):
         self.last_sent_record = None  # (ts, context_str, reply_str)
 
     async def event_message(self, message):
+        me = (self.nick or self.acc['nick']).lower()
+        if not GROUP_STATE['leader_nick']:
+            GROUP_STATE['leader_nick'] = me
+        self.is_leader = (GROUP_STATE['leader_nick'] == me)
         if message.echo or not message.author:
             return
         author = message.author.name.lower()
