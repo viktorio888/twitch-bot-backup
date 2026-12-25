@@ -23,6 +23,16 @@ def _get_cds():
             return d.get("model_cooldowns", {})
     except Exception: return {}
 
+def _set_shared_model(m: str):
+    try:
+        with open(_GS, "a+", encoding="utf-8") as f:
+            fcntl.flock(f, fcntl.LOCK_EX); f.seek(0)
+            try: d = json.load(f)
+            except Exception: d = {}
+            d["active_model"] = m
+            f.seek(0); f.truncate(); json.dump(d, f); fcntl.flock(f, fcntl.LOCK_UN)
+    except Exception: pass
+
 def _set_cd(k, ts):
     try:
         with open(_GS, "a+", encoding="utf-8") as f:
