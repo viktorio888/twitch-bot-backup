@@ -432,6 +432,8 @@ class ContextChatBot(commands.Bot):
                     self.last_bot_message = reply
                     self.recent_bot_replies.append(clean)
                     self.total_sent += 1
+                    _n_sent, _cnt_sent = self.acc["nick"], self.total_sent
+                    _sync_read_write(lambda d: d.setdefault("sent_counts", {}).update({_n_sent: _cnt_sent}))
                     GROUP_STATE['last_post_ts'] = datetime.now().timestamp()
                     GROUP_STATE['min_gap'] = random.randint(35, 65)
                     print(f"\033[90m[{now_str()}]\033[0m \033[1;92m[{self.nick} | {self.role_name}] Ответ @{user}: {reply}\033[0m", flush=True)
@@ -474,10 +476,11 @@ class ContextChatBot(commands.Bot):
             eff_delay = min(target_delay, dynamic_delay)
             if DEBUG_CONTEXT and self.is_leader and (now_ts - GROUP_STATE["last_summary_ts"] >= 180):
                 GROUP_STATE["last_summary_ts"] = now_ts
-                m_short = srv_mod.ACTIVE_MODEL.split("/")[-1]
+                _sd = _sync_read_write(lambda d: dict(d))
+                m_short = _sd.get("active_model", srv_mod.ACTIVE_MODEL).split("/")[-1]
                 cat_s = self.current_category or "Без категории"
-                amap = GROUP_STATE.get("active_map", {})
-                st_list = ", ".join(f"{n[:10]}:{b.total_sent}" for n, (b, _) in amap.items()) or "нет"
+                _sc = _sd.get("sent_counts", {})
+                st_list = ", ".join(f"{n[:10]}:{_sc.get(n, 0)}" for n in ["doni_love_bayanist", "chayoktt", "sosedtoch"])
                 print(f"\033[90m[{now_str()}]\033[0m \033[94m=== #{TARGET_CHANNEL} | темп {speed}/мин | {m_short} | {st_list} ===\033[0m", flush=True)
 
             if now_ts - last_action_ts < eff_delay:
@@ -567,6 +570,8 @@ class ContextChatBot(commands.Bot):
                         self.saved_last_reply = False
                         self.new_messages_count = 0
                         self.total_sent += 1
+                        _n_sent, _cnt_sent = self.acc["nick"], self.total_sent
+                        _sync_read_write(lambda d: d.setdefault("sent_counts", {}).update({_n_sent: _cnt_sent}))
                         GROUP_STATE['last_post_ts'] = datetime.now().timestamp()
                         GROUP_STATE['min_gap'] = random.randint(35, 65)
                         last_action_ts = datetime.now().timestamp()

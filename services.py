@@ -129,6 +129,7 @@ def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_
                 direction = "Вернулся на приоритетную модель" if GROQ_MODELS.index(model_name) < GROQ_MODELS.index(ACTIVE_MODEL) else "Переключился на резерв"
                 print(f"[{now_str()}] [API Groq] {direction}: {model_name}", flush=True)
                 ACTIVE_MODEL = model_name
+            _set_shared_model(model_name)
             return fix_twitch_emotes(clean)
         except Exception as e:
             last_err = e
