@@ -232,3 +232,79 @@ async def check_can_chat_on_channel(session: aiohttp.ClientSession, app_token: s
             return True, f"фолловер-мод (от {req_mins} мин) — подписка подтверждена!"
 
     return True, "чат открыт для всех"
+
+
+ACCOUNTS_FILE = os.path.join(BASE_DIR, "accounts.json")
+
+def load_accounts() -> list[dict]:
+    if os.path.exists(ACCOUNTS_FILE):
+        return json.load(open(ACCOUNTS_FILE, encoding="utf-8"))
+    return []
+
+def save_accounts(accs: list[dict]):
+    json.dump(accs, open(ACCOUNTS_FILE, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+
+def get_bot_style_path(channel: str, nick: str) -> str:
+    bdir = os.path.join(CHANNELS_DIR, channel.lower(), "bots")
+    os.makedirs(bdir, exist_ok=True)
+    return os.path.join(bdir, f"{nick.lower()}.json")
+
+def load_bot_style(channel: str, nick: str) -> dict:
+    bp = get_bot_style_path(channel, nick)
+    if os.path.exists(bp):
+        try:
+            d = json.load(open(bp, encoding="utf-8"))
+            d.setdefault("good_examples", [])
+            return d
+        except Exception:
+            pass
+    return {"good_examples": []}
+
+def save_bot_style(channel: str, nick: str, style_data: dict):
+    bp = get_bot_style_path(channel, nick)
+    style_data["good_examples"] = style_data.get("good_examples", [])[-12:]
+    json.dump(style_data, open(bp, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+
+async def refresh_account_token(session: aiohttp.ClientSession, acc: dict) -> str:
+    nick = acc["nick"]
+    if acc.get("source") == "tokengenerator":
+        url = "https://" + "twitchtokengenerator.com" + f"/api/refresh/{acc['refresh_token']}"
+        async with session.get(url, timeout=15) as resp:
+            data = await resp.json()
+            if data.get("success") and data.get("token"):
+                acc["access_token"] = data["token"]
+                if data.get("refresh"):
+                    acc["refresh_token"] = data["refresh"]
+                accs = load_accounts()
+                for x in accs:
+                    if x["nick"] == nick:
+                        x.update(acc)
+                save_accounts(accs)
+                return acc["access_token"]
+            raise RuntimeError(f"Ошибка обновления токена {nick}: {data}")
+    else:
+        url = "https://" + "id.twitch.tv" + "/oauth2/token"
+        payload = {
+            "grant_type": "refresh_token",
+            "refresh_token": acc["refresh_token"],
+            "client_id": acc["client_id"],
+            "client_secret": acc["client_secret"],
+        }
+        async with session.post(url, data=payload, timeout=15) as resp:
+            data = await resp.json()
+            if "access_token" in data:
+                acc["access_token"] = data["access_token"]
+                if "refresh_token" in data:
+                    acc["refresh_token"] = data["refresh_token"]
+                accs = load_accounts()
+                for x in accs:
+                    if x["nick"] == nick:
+                        x.update(acc)
+                save_accounts(accs)
+                if os.path.exists(TOKENS_FILE):
+                    td = json.load(open(TOKENS_FILE, encoding="utf-8"))
+                    td["access_token"] = acc["access_token"]
+                    td["refresh_token"] = acc["refresh_token"]
+                    json.dump(td, open(TOKENS_FILE, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+                return acc["access_token"]
+            raise RuntimeError(f"Ошибка OAuth {nick}: {data}")

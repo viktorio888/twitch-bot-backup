@@ -10,6 +10,7 @@ from config import (
     MIN_NEW_MSGS, MAX_MSG_AGE_SEC, DEBUG_CONTEXT, STOP_WORDS,
     RX_MENTION, RX_WORDS, RX_MSG_ID, RX_URL
 )
+from services import load_accounts, load_bot_style, save_bot_style, refresh_account_token
 from services import (
     now_str, load_memory, save_memory, check_initial_groq_model,
     call_groq_with_fallback, ensure_valid_chat_token,
@@ -39,9 +40,21 @@ NOTICE_TRANSLATIONS = {
 def translate_notice(msg_id: str) -> str:
     return NOTICE_TRANSLATIONS.get(msg_id, msg_id)
 
+GROUP_STATE = {
+    "last_post_ts": 0.0,
+    "min_gap": 40,
+    "api_pause_until": 0.0,
+    "bot_nicks": set(),
+}
+
 class ContextChatBot(commands.Bot):
-    def __init__(self, chat_token: str):
-        super().__init__(token=chat_token, prefix="!", initial_channels=[TARGET_CHANNEL])
+    def __init__(self, account: dict, is_leader: bool = False):
+        self.acc = account
+        self.is_leader = is_leader
+        self.role_name = account.get("role", "joker")
+        self.role_prompt = account.get("role_prompt", "")
+        super().__init__(token=account["access_token"], prefix="!", initial_channels=[TARGET_CHANNEL])
+        self.style_memory = load_bot_style(TARGET_CHANNEL, account["nick"])
         self.chat_history = deque(maxlen=CONTEXT_SIZE)
         self.recent_bot_replies = deque(maxlen=10)
         self.last_bot_message = ""
@@ -69,7 +82,7 @@ class ContextChatBot(commands.Bot):
     async def event_ready(self):
         self.connected_at = datetime.now()
         print(
-            f"[{now_str()}] Подключен как {self.nick} к #{TARGET_CHANNEL} "
+            f"[{now_str()}] Подключен как {self.nick} [{self.role_name}] к #{TARGET_CHANNEL} "
             f"(память: {len(self.memory['slang'])} слов, {len(self.memory['good_examples'])} примеров)",
             flush=True,
         )
@@ -81,7 +94,7 @@ class ContextChatBot(commands.Bot):
         if msg_id == "msg_banned":
             print(f"[{now_str()}] [БАН] Аккаунт забанен на #{TARGET_CHANNEL}! Останавливаюсь.", flush=True)
             self.is_banned = True
-            save_memory(TARGET_CHANNEL, self.memory)
+            save_bot_style(TARGET_CHANNEL, self.acc["nick"], self.style_memory)
             self.loop.create_task(self.close())
         elif msg_id == "msg_timedout":
             print(f"[{now_str()}] [ТАЙМАУТ] Мут в чате #{TARGET_CHANNEL}. Пауза 10 минут.", flush=True)
@@ -93,6 +106,21 @@ class ContextChatBot(commands.Bot):
             print(f"[{now_str()}] [Отказ Twitch]: {human_reason}", flush=True)
             if msg_id == "msg_verified_only":
                 self.timeout_until = datetime.now().timestamp() + 3600
+
+    def check_personal_reaction(self, text: str):
+        if self.last_sent_record:
+            sent_ts, ctx_str, rep_str = self.last_sent_record
+            if datetime.now().timestamp() - sent_ts <= 25:
+                low_t = text.lower()
+                bot_nick = (self.nick or self.acc["nick"]).lower()
+                if bot_nick in low_t or any(w in low_t for w in ["lul", "хаха", "ахах", "жиза", "база", "факт", "согл", "4head", "kekw", "плюс"]) or low_t.strip() in ["+", "++", "да", "ага"]:
+                    ex = self.style_memory.setdefault("good_examples", [])
+                    if not any(x.get("reply") == rep_str for x in ex):
+                        ex.append({"context": ctx_str, "reply": rep_str})
+                        save_bot_style(TARGET_CHANNEL, self.acc["nick"], self.style_memory)
+                    self.last_sent_record = None
+            else:
+                self.last_sent_record = None
 
     def learn_from_message(self, text: str, author: str = ""):
         if author:
@@ -112,7 +140,7 @@ class ContextChatBot(commands.Bot):
                     or low_t.strip() in ["+", "++", "да", "ага"]
                 )
                 if is_reaction:
-                    examples = self.memory.setdefault("good_examples", [])
+                    examples = self.style_memory.setdefault("good_examples", [])
                     if not any(ex.get("reply") == rep_str for ex in examples):
                         examples.append({"context": ctx_str, "reply": rep_str})
                         save_memory(TARGET_CHANNEL, self.memory)
@@ -158,7 +186,10 @@ class ContextChatBot(commands.Bot):
         now_ts = datetime.now().timestamp()
         self.chat_history.append((now_ts, f"{message.author.name}: {text}"))
         self.new_messages_count += 1
-        self.learn_from_message(text, message.author.name)
+        if self.is_leader:
+            self.learn_from_message(text, message.author.name)
+        else:
+            self.check_personal_reaction(text)
         self.lore_buffer.append(f"{message.author.name}: {text}")
         self.msgs_since_lore += 1
         if self.msgs_since_lore >= 100:
@@ -201,7 +232,9 @@ class ContextChatBot(commands.Bot):
         top_words = [k for k, _ in Counter(self.memory["slang"]).most_common(12)]
         top_regs = [k for k, v in Counter(self.memory.get("regulars", {})).most_common(8) if v >= 5]
         regs_hint = f" Постоянные зрители (свои ребята в чате): {', '.join(top_regs)}." if top_regs else ""
-        best_ex = self.memory.get("good_examples", [])[-2:]
+        if not self.is_leader:
+            self.memory = load_memory(TARGET_CHANNEL)
+        best_ex = self.style_memory.get("good_examples", [])[-2:]
         ex_hint = ""
         if best_ex:
             ex_pairs = " | ".join(f"«{x['reply']}»" for x in best_ex)
@@ -272,6 +305,8 @@ class ContextChatBot(commands.Bot):
                     self.last_bot_message = reply
                     self.recent_bot_replies.append(clean)
                     self.total_sent += 1
+                    GROUP_STATE['last_post_ts'] = datetime.now().timestamp()
+                    GROUP_STATE['min_gap'] = random.randint(35, 65)
                     print(f"\033[90m[{now_str()}]\033[0m \033[1;92mБот ({self.nick}) Send (ответ @{user}): {reply}\033[0m", flush=True)
         except Exception as e:
             print(f"\033[90m[{now_str()}]\033[0m \033[1;91mБот ({self.nick}) Error (ответ на упоминание): {e}\033[0m", flush=True)
@@ -296,11 +331,12 @@ class ContextChatBot(commands.Bot):
                 continue
 
             now_ts = datetime.now().timestamp()
-            if now_ts < max(self.timeout_until, self.api_pause_until):
+            eff_api_pause = max(self.api_pause_until, GROUP_STATE['api_pause_until'])
+            if now_ts < max(self.timeout_until, eff_api_pause):
                 if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
                     self.last_debug_pulse = now_ts
-                    if now_ts < self.api_pause_until:
-                        rem = int(self.api_pause_until - now_ts)
+                    if now_ts < eff_api_pause:
+                        rem = int(eff_api_pause - now_ts)
                         print(f"\033[90m[{now_str()}]    [Дебаг] КД {rem}с — пауза по лимитам Groq\033[0m", flush=True)
                     else:
                         rem = int(self.timeout_until - now_ts)
@@ -325,6 +361,8 @@ class ContextChatBot(commands.Bot):
                 _, target_delay = self.get_chat_speed_and_delay()
                 continue
 
+            if now_ts - GROUP_STATE['last_post_ts'] < GROUP_STATE['min_gap']:
+                continue
             channel = self.get_channel(TARGET_CHANNEL)
             if not channel:
                 continue
@@ -338,7 +376,7 @@ class ContextChatBot(commands.Bot):
             for line in slice_msgs[-5:]:
                 if ": " in line:
                     author_name = line.split(": ", 1)[0].strip()
-                    if author_name.lower() != bot_nick_low and author_name not in recent_authors:
+                    if author_name.lower() != bot_nick_low and author_name.lower() not in GROUP_STATE['bot_nicks'] and author_name not in recent_authors:
                         recent_authors.append(author_name)
 
             if recent_authors and random.random() < 0.30:
@@ -375,6 +413,8 @@ class ContextChatBot(commands.Bot):
                         self.saved_last_reply = False
                         self.new_messages_count = 0
                         self.total_sent += 1
+                        GROUP_STATE['last_post_ts'] = datetime.now().timestamp()
+                        GROUP_STATE['min_gap'] = random.randint(35, 65)
                         last_action_ts = datetime.now().timestamp()
                         _, target_delay = self.get_chat_speed_and_delay()
                         print(f"\033[90m[{now_str()}]\033[0m \033[1;92mБот ({self.nick}) Send (темп {speed}/мин | кд {target_delay}с): {reply}\033[0m", flush=True)
@@ -392,6 +432,7 @@ class ContextChatBot(commands.Bot):
                         secs = float(m_wait.group(2) or 0)
                         wait_sec = max(60, int(mins * 60 + secs) + 5)
                     self.api_pause_until = datetime.now().timestamp() + wait_sec
+                    GROUP_STATE['api_pause_until'] = self.api_pause_until
                     wake_time = datetime.fromtimestamp(self.api_pause_until).strftime("%H:%M:%S")
                     print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) Pause: квота Groq исчерпана, жду сброса до {wake_time}\033[0m", flush=True)
                 else:
@@ -404,8 +445,9 @@ def _ignore_ws_cancel(loop, context):
 
 async def main():
     asyncio.get_running_loop().set_exception_handler(_ignore_ws_cancel)
-    bot, bot_task = None, None
-    banned_channels = set()
+    active_bots = {}  # nick -> (bot_instance, asyncio_task)
+    banned_nicks = {}  # (channel, nick) -> True
+
     async with aiohttp.ClientSession() as session:
         app_token = await get_app_access_token(session)
         while True:
@@ -418,57 +460,67 @@ async def main():
                 print(f"[{now_str()}] [Ошибка проверки статуса]: {e}", flush=True)
                 live, category, title = False, "", ""
 
-            if bot is not None and bot.is_banned:
-                banned_channels.add(TARGET_CHANNEL.lower())
-                bot, bot_task = None, None
+            accounts = load_accounts()
+            GROUP_STATE["bot_nicks"] = {a["nick"].lower() for a in accounts}
 
-            if live and bot is None and TARGET_CHANNEL.lower() not in banned_channels:
-                chat_token = await ensure_valid_chat_token(session)
-                can_chat, reason = await check_can_chat_on_channel(session, app_token, chat_token, TARGET_CHANNEL)
-                if not can_chat:
-                    next_check = (datetime.now() + timedelta(seconds=ONLINE_CHECK)).strftime("%H:%M:%S")
-                    print(f"[{now_str()}] [Пропуск #{TARGET_CHANNEL}] {reason}. Повтор в {next_check}.", flush=True)
-                    await asyncio.sleep(ONLINE_CHECK)
-                    continue
+            # Убираем ботов, которые получили бан в текущей сессии
+            for nick in list(active_bots.keys()):
+                b_obj, b_task = active_bots[nick]
+                if b_obj.is_banned:
+                    banned_nicks[(TARGET_CHANNEL.lower(), nick.lower())] = True
+                    active_bots.pop(nick, None)
 
-                try:
-                    ready_model = await asyncio.to_thread(check_initial_groq_model)
-                    print(f"[{now_str()}] [API Groq] Чек пройден! Активная модель: {ready_model}", flush=True)
-                except Exception as api_err:
-                    next_check = (datetime.now() + timedelta(seconds=ONLINE_CHECK)).strftime("%H:%M:%S")
-                    print(f"[{now_str()}] [API Groq ОШИБКА] {api_err}. Повтор в {next_check}.", flush=True)
-                    await asyncio.sleep(ONLINE_CHECK)
-                    continue
+            if live:
+                ready_model = None
+                for idx, acc in enumerate(accounts):
+                    nick = acc["nick"]
+                    if nick in active_bots or banned_nicks.get((TARGET_CHANNEL.lower(), nick.lower())):
+                        continue
+                    try:
+                        fresh_tok = await refresh_account_token(session, acc)
+                        acc["access_token"] = fresh_tok
+                    except Exception as e:
+                        print(f"[{now_str()}] [Токен {nick}] Ошибка обновления: {e}", flush=True)
+                        continue
 
-                cat_label = category or "Без категории"
-                print(f"[{now_str()}] [Монитор] Канал {TARGET_CHANNEL} ОНЛАЙН [{cat_label}] ({reason})! Запускаю бота...", flush=True)
-                bot = ContextChatBot(chat_token)
-                bot.current_category = category
-                bot.is_live = True
-                bot_task = asyncio.create_task(bot.start())
-            elif not live and bot is not None:
-                print(f"[{now_str()}] [Монитор] Канал {TARGET_CHANNEL} ОФФЛАЙН. Отключаю бота...", flush=True)
-                save_memory(TARGET_CHANNEL, bot.memory)
-                bot.is_live = False
-                await bot.close()
-                if bot_task:
-                    bot_task.cancel()
-                bot, bot_task = None, None
+                    can_chat, reason = await check_can_chat_on_channel(session, app_token, fresh_tok, TARGET_CHANNEL)
+                    if not can_chat:
+                        print(f"[{now_str()}] [Пропуск {nick} -> #{TARGET_CHANNEL}] {reason}", flush=True)
+                        continue
+
+                    if ready_model is None:
+                        ready_model = await asyncio.to_thread(check_initial_groq_model)
+                    is_leader = (len(active_bots) == 0)
+                    b_obj = ContextChatBot(acc, is_leader=is_leader)
+                    b_obj.current_category = category
+                    b_obj.is_live = True
+                    b_task = asyncio.create_task(b_obj.start())
+                    active_bots[nick] = (b_obj, b_task)
+                    role_tag = f"{acc.get('role')} | ЛИДЕР ПАМЯТИ" if is_leader else acc.get("role")
+                    print(f"[{now_str()}] [Старт] {nick} [{role_tag}] -> #{TARGET_CHANNEL} ({reason}) | Модель: {ready_model}", flush=True)
+                    await asyncio.sleep(random.uniform(3.0, 7.0))
+
+                for nick, (b_obj, _) in active_bots.items():
+                    if category and category != b_obj.current_category:
+                        b_obj.current_category = category
+
+                next_check = (datetime.now() + timedelta(seconds=ONLINE_CHECK)).strftime("%H:%M:%S")
+                summary = ", ".join(f"{n}(отпр:{b.total_sent})" for n, (b, _) in active_bots.items()) or "нет активных (все в бане или нет прав)"
+                print(f"[{now_str()}] [Монитор] #{TARGET_CHANNEL} ОНЛАЙН [{category or 'Без категории'}] | Активны: {summary}. Проверка в {next_check}.", flush=True)
             else:
-                if live and bot is not None:
-                    await ensure_valid_chat_token(session)
-                    if category and category != bot.current_category:
-                        print(f"[{now_str()}] [Категория] Сменилась на: {category}", flush=True)
-                        bot.current_category = category
-                wait_sec = ONLINE_CHECK if live else OFFLINE_CHECK
-                next_check = (datetime.now() + timedelta(seconds=wait_sec)).strftime("%H:%M:%S")
-                if TARGET_CHANNEL.lower() in banned_channels:
-                    st = "В БАНЕ (вход остановлен)"
-                elif live and bot:
-                    st = f"ОНЛАЙН [{bot.current_category or 'Без категории'}] (буфер: {len(bot.chat_history)}/{CONTEXT_SIZE}, отправлено: {bot.total_sent})"
-                else:
-                    st = "ОФФЛАЙН"
-                print(f"[{now_str()}] [Монитор] Статус {TARGET_CHANNEL}: {st}. Проверка в {next_check}.", flush=True)
+                if active_bots:
+                    print(f"[{now_str()}] [Монитор] #{TARGET_CHANNEL} ОФФЛАЙН. Отключаю всех ботов ({len(active_bots)})...", flush=True)
+                    for nick, (b_obj, b_task) in list(active_bots.items()):
+                        if b_obj.is_leader:
+                            save_memory(TARGET_CHANNEL, b_obj.memory)
+                        save_bot_style(TARGET_CHANNEL, nick, b_obj.style_memory)
+                        b_obj.is_live = False
+                        asyncio.create_task(b_obj.close())
+                        b_task.cancel()
+                    active_bots.clear()
+                next_check = (datetime.now() + timedelta(seconds=OFFLINE_CHECK)).strftime("%H:%M:%S")
+                print(f"[{now_str()}] [Монитор] Статус {TARGET_CHANNEL}: ОФФЛАЙН. Проверка в {next_check}.", flush=True)
+
             await asyncio.sleep(ONLINE_CHECK if live else OFFLINE_CHECK)
 
 if __name__ == "__main__":
