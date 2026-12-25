@@ -107,6 +107,8 @@ GROUP_STATE = {
     "recent_phrases": deque(maxlen=15),
 }
 
+ALL_BOT_NICKS = {a["nick"].lower() for a in load_accounts()}
+
 class ContextChatBot(commands.Bot):
     def __init__(self, account: dict, is_leader: bool = False):
         self.acc = account
