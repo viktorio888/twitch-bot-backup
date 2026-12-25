@@ -202,7 +202,7 @@ class ContextChatBot(commands.Bot):
             self.check_personal_reaction(text)
         self.lore_buffer.append(f"{message.author.name}: {text}")
         self.msgs_since_lore += 1
-        if self.msgs_since_lore >= 35:
+        if self.is_leader and self.msgs_since_lore >= 35:
             # Затухание старого сленга, чтобы свежие слова стрима сразу выходили в топ
             decayed = {k: round(v * 0.8, 2) for k, v in self.memory.get("slang", {}).items() if v * 0.8 >= 0.9}
             self.memory["slang"] = decayed
@@ -214,7 +214,8 @@ class ContextChatBot(commands.Bot):
             self.last_mention_reply = now_ts
             self.loop.create_task(self.reply_to_mention(message.author.name, text))
 
-        print(f"\033[90m[{now_str()}]\033[0m {color_nick(message.author.name)}: {text}", flush=True)
+        if self.is_leader:
+            print(f"\033[90m[{now_str()}]\033[0m {color_nick(message.author.name)}: {text}", flush=True)
 
     def get_fresh_context(self) -> list[str]:
         cutoff = datetime.now().timestamp() - MAX_MSG_AGE_SEC
