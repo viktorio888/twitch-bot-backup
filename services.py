@@ -244,6 +244,15 @@ def load_accounts() -> list[dict]:
         return json.load(open(ACCOUNTS_FILE, encoding="utf-8"))
     return []
 
+def update_account_atomic(nick: str, updates: dict):
+    with open(ACCOUNTS_FILE, "a+", encoding="utf-8") as f:
+        fcntl.flock(f, fcntl.LOCK_EX); f.seek(0)
+        accs = json.load(f)
+        for x in accs:
+            if x.get("nick") == nick: x.update(updates)
+        f.seek(0); f.truncate(); json.dump(accs, f, ensure_ascii=False, indent=2)
+        fcntl.flock(f, fcntl.LOCK_UN)
+
 def save_accounts(accs: list[dict]):
     json.dump(accs, open(ACCOUNTS_FILE, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 
@@ -278,11 +287,7 @@ async def refresh_account_token(session: aiohttp.ClientSession, acc: dict) -> st
                 acc["access_token"] = data["token"]
                 if data.get("refresh"):
                     acc["refresh_token"] = data["refresh"]
-                accs = load_accounts()
-                for x in accs:
-                    if x["nick"] == nick:
-                        x.update(acc)
-                save_accounts(accs)
+                update_account_atomic(nick, {"access_token": acc["access_token"], "refresh_token": acc["refresh_token"]})
                 return acc["access_token"]
             raise RuntimeError(f"Ошибка обновления токена {nick}: {data}")
     else:
@@ -299,11 +304,7 @@ async def refresh_account_token(session: aiohttp.ClientSession, acc: dict) -> st
                 acc["access_token"] = data["access_token"]
                 if "refresh_token" in data:
                     acc["refresh_token"] = data["refresh_token"]
-                accs = load_accounts()
-                for x in accs:
-                    if x["nick"] == nick:
-                        x.update(acc)
-                save_accounts(accs)
+                update_account_atomic(nick, {"access_token": acc["access_token"], "refresh_token": acc["refresh_token"]})
                 if os.path.exists(TOKENS_FILE):
                     td = json.load(open(TOKENS_FILE, encoding="utf-8"))
                     td["access_token"] = acc["access_token"]
