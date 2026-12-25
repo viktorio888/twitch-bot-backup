@@ -10,6 +10,7 @@ from config import (
     MIN_NEW_MSGS, MAX_MSG_AGE_SEC, DEBUG_CONTEXT, STOP_WORDS,
     RX_MENTION, RX_WORDS, RX_MSG_ID, RX_URL
 )
+import services as srv_mod
 from services import load_accounts, load_bot_style, save_bot_style, refresh_account_token
 from services import (
     now_str, load_memory, save_memory, check_initial_groq_model,
@@ -349,14 +350,16 @@ class ContextChatBot(commands.Bot):
                 if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
                     self.last_debug_pulse = now_ts
                     wl = max(0, int(eff_delay - (now_ts - last_action_ts)))
-                    print(f"\033[90m[{now_str()}]    [Дебаг] КД {wl}с — жду таймер (темп {speed}/мин)\033[0m", flush=True)
+                    sn = (self.nick or self.acc["nick"])[:10]; m_short = srv_mod.ACTIVE_MODEL.split("/")[-1]; gap_rem = max(0, int(GROUP_STATE["min_gap"] - (now_ts - GROUP_STATE["last_post_ts"])))
+                    print(f"\033[90m[{now_str()}] [{sn}|{self.role_name}] КД {wl}с (эстафета {gap_rem}с) | темп {speed}/мин | репл {self.new_messages_count}/{MIN_NEW_MSGS} | {m_short}\033[0m", flush=True)
                 continue
 
             fresh_msgs = self.get_fresh_context()
             if self.new_messages_count < MIN_NEW_MSGS or len(fresh_msgs) < MIN_NEW_MSGS:
                 if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
                     self.last_debug_pulse = now_ts
-                    print(f"\033[90m[{now_str()}]    [Дебаг] КД 0с — мало реплик в чате ({self.new_messages_count}/{MIN_NEW_MSGS})\033[0m", flush=True)
+                    sn = (self.nick or self.acc["nick"])[:10]; m_short = srv_mod.ACTIVE_MODEL.split("/")[-1]
+                    print(f"\033[90m[{now_str()}] [{sn}|{self.role_name}] Жду чат ({self.new_messages_count}/{MIN_NEW_MSGS} репл, буфер {len(fresh_msgs)}) | {m_short}\033[0m", flush=True)
                 last_action_ts = now_ts
                 _, target_delay = self.get_chat_speed_and_delay()
                 continue
@@ -417,7 +420,7 @@ class ContextChatBot(commands.Bot):
                         GROUP_STATE['min_gap'] = random.randint(35, 65)
                         last_action_ts = datetime.now().timestamp()
                         _, target_delay = self.get_chat_speed_and_delay()
-                        print(f"\033[90m[{now_str()}]\033[0m \033[1;92mБот ({self.nick}) Send (темп {speed}/мин | кд {target_delay}с): {reply}\033[0m", flush=True)
+                        print(f"\033[90m[{now_str()}]\033[0m \033[1;92m[{self.nick}|{self.role_name}] Send ({speed}/мин | кд {target_delay}с): {reply}\033[0m", flush=True)
                         if DEBUG_CONTEXT:
                             trig = " // ".join(fresh_msgs[-3:])
                             print(f"\033[90m   ↳ Контекст (последние 3): {trig}\033[0m", flush=True)
