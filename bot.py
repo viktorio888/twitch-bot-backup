@@ -282,7 +282,7 @@ class ContextChatBot(commands.Bot):
         if len(fresh) >= 4:
             return fresh
         # Если чат медленный — берём последние 6 сообщений (не старше 25 минут), чтобы не терять нить
-        recent = [line for ts, line in self.chat_history if ts >= now_ts - 1500]
+        recent = [line for ts, line in self.chat_history if ts >= now_ts - 360]
         return recent[-6:]
 
     async def extract_channel_lore(self):
@@ -484,7 +484,7 @@ class ContextChatBot(commands.Bot):
                     "короткий осмысленный комментарий или лёгкий вопрос по его сообщению (до 85 символов):"
                 )
             else:
-                prompt = f"Последние сообщения чата:\n{context_text}\n\nОтветь строго на самую свежую тему из последних 2-3 сообщений выше (не выдумывай ничего от себя):"
+                prompt = f"Последние сообщения чата:\n{context_text}\n\nТвоя естественная короткая реплика в тему чата:"
             try:
                 reply = await asyncio.to_thread(
                     call_groq_with_fallback,
