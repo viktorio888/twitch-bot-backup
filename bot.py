@@ -335,7 +335,19 @@ class ContextChatBot(commands.Bot):
             fact = await asyncio.to_thread(call_groq_with_fallback, [{"role": "user", "content": prompt}], 0.2, 0.0, 900)
             fact = fact.strip().strip("-•. ")
             if fact and "нет" not in fact.lower()[:6] and len(fact) > 10:
-                self.memory.setdefault("auto_lore", []).append(fact)
+                self.memory["auto_lore"] = (self.memory.get("auto_lore", []) + [fact])[-3:]
+                auts = [m.split(":", 1)[0].strip().lower() for m in self.lore_buffer if ":" in m]
+                if auts:
+                    tv = Counter(auts).most_common(1)[0][0]
+                    if tv not in GROUP_STATE["bot_nicks"]:
+                        vl = [m for m in self.lore_buffer if m.lower().startswith(tv + ":")][-4:]
+                        if vl:
+                            nr = await asyncio.to_thread(call_groq_with_fallback, [{"role": "user", "content": f"В 3-5 словах опиши манеру или интерес зрителя {tv} по этим сообщениям:\n" + "\n".join(vl)}], 0.3, 0.0, 45)
+                            nc = nr.strip().strip('"').strip(".")
+                            if 3 <= len(nc) <= 60:
+                                vn = self.memory.setdefault("viewer_notes", {})
+                                vn[tv] = nc
+                                if len(vn) > 15: vn.pop(next(iter(vn)))
                 save_memory(TARGET_CHANNEL, self.memory)
                 print(f"\033[90m[{now_str()}]\033[0m \033[96m[Память #{TARGET_CHANNEL}] Новый факт: {fact}\033[0m", flush=True)
         except Exception:
@@ -344,7 +356,9 @@ class ContextChatBot(commands.Bot):
     def build_system_prompt(self) -> str:
         top_words = [k for k, _ in Counter(self.memory["slang"]).most_common(12)]
         top_regs = [k for k, v in Counter(self.memory.get("regulars", {})).most_common(8) if v >= 5]
-        regs_hint = f" Постоянные зрители (свои ребята в чате): {', '.join(top_regs)}." if top_regs else ""
+        v_notes = self.memory.get("viewer_notes", {})
+        notes_s = ("; ".join(f"{k}: {v}" for k, v in list(v_notes.items())[-5:])) if v_notes else ""
+        regs_hint = f" Знакомые зрители: [{notes_s}]." if notes_s else (f" Постоянные зрители: {', '.join(top_regs)}." if top_regs else "")
         if not self.is_leader:
             self.memory = load_memory(TARGET_CHANNEL)
         best_ex = self.style_memory.get("good_examples", [])[-2:]
@@ -519,7 +533,15 @@ class ContextChatBot(commands.Bot):
                     "короткий осмысленный комментарий или лёгкий вопрос по его сообщению (до 85 символов):"
                 )
             else:
-                prompt = f"Последние сообщения чата:\n{context_text}\n\nТвоя естественная короткая реплика в тему чата:"
+                anchor_msg, speech_rhythm = self.pick_anchor_and_rhythm(slice_msgs)
+                prompt = (
+                    f"Фон чата:\n{context_text}\n\n"
+                    f"Главная реплика зрителя, за которую стоит зацепиться: {anchor_msg}\n"
+                    f"{speech_rhythm}\n"
+                    "Сначала в 1 короткой фразе прикинь суть происходящего в формате:\n"
+                    "[МЫСЛЬ] <оценка ситуации>\n"
+                    "[ОТВЕТ] <твоя живая реплика в чат>"
+                )
             try:
                 reply = await asyncio.to_thread(
                     call_groq_with_fallback,
@@ -528,6 +550,7 @@ class ContextChatBot(commands.Bot):
                     0.2,
                 )
                 if reply:
+                    reply = self.extract_thought_and_reply(reply)
                     reply = re.sub(r"^(@\w+)[,:\s]+\1\b", r"\1", reply, flags=re.IGNORECASE)
                     reply = " ".join(reply.split())
                 if reply and reply.lower() not in [r.lower() for r in self.recent_bot_replies]:
