@@ -1,3 +1,23 @@
+import fcntl as _fcntl
+_SYNC_FILE = "/tmp/twitch_group_sync.json"
+
+def _sync_read_write(fn):
+    os.makedirs("/tmp", exist_ok=True)
+    with open(_SYNC_FILE, "a+", encoding="utf-8") as f:
+        _fcntl.flock(f, _fcntl.LOCK_EX)
+        f.seek(0)
+        try:
+            data = json.load(f)
+        except Exception:
+            data = {"last_post_ts": 0.0, "min_gap": 45, "recent_phrases": []}
+        res = fn(data)
+        f.seek(0)
+        f.truncate()
+        json.dump(data, f, ensure_ascii=False)
+        _fcntl.flock(f, _fcntl.LOCK_UN)
+        return res
+import json
+import os
 import time
 import re
 import asyncio
@@ -191,7 +211,7 @@ class ContextChatBot(commands.Bot):
         me = (self.nick or self.acc['nick']).lower()
         if not GROUP_STATE['leader_nick']:
             GROUP_STATE['leader_nick'] = me
-        self.is_leader = (GROUP_STATE['leader_nick'] == me)
+        self.is_leader = (os.environ.get('BOT_IS_LEADER', '1') == '1') if 'BOT_SINGLE_INDEX' in os.environ else (GROUP_STATE['leader_nick'] == me)
         if message.echo or not message.author:
             return
         author = message.author.name.lower()
@@ -397,7 +417,13 @@ class ContextChatBot(commands.Bot):
                 _, target_delay = self.get_chat_speed_and_delay()
                 continue
 
-            if GROUP_STATE["send_lock"].locked() or (now_ts - GROUP_STATE['last_post_ts'] < GROUP_STATE['min_gap']):
+            def _try_book(d):
+                if now_ts - d.get("last_post_ts", 0.0) < d.get("min_gap", 45):
+                    return False
+                d["last_post_ts"] = now_ts
+                d["min_gap"] = random.randint(45, 75)
+                return True
+            if not _sync_read_write(_try_book):
                 continue
             GROUP_STATE['last_post_ts'] = now_ts
             GROUP_STATE['min_gap'] = random.randint(45, 75)
@@ -498,6 +524,9 @@ async def main():
                 live, category, title = False, "", ""
 
             accounts = load_accounts()
+            _s_idx = os.environ.get("BOT_SINGLE_INDEX")
+            if _s_idx is not None and _s_idx.isdigit() and int(_s_idx) < len(accounts):
+                accounts = [accounts[int(_s_idx)]]
             GROUP_STATE["bot_nicks"] = {a["nick"].lower() for a in accounts}
 
             # Убираем ботов, которые получили бан в текущей сессии
