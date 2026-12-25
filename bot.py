@@ -276,6 +276,41 @@ class ContextChatBot(commands.Bot):
         if self.is_leader:
             print(f"\033[90m[{now_str()}]\033[0m {color_nick(message.author.name)}: {text}", flush=True)
 
+    def pick_anchor_and_rhythm(self, fresh_msgs: list[str]) -> tuple[str, str]:
+        # 1. Выбираем живую "якорную" реплику зрителя (приоритет вопросам и эмоциональным фразам)
+        candidates = [m for m in fresh_msgs[-5:] if ":" in m]
+        anchor = candidates[-1] if candidates else ""
+        scored = []
+        for m in candidates:
+            body = m.split(":", 1)[1].strip()
+            sc = len(body)
+            if "?" in body:
+                sc += 35
+            if any(ch in body for ch in ["!", ")", "хах", "ахах", "lul", "kekw"]):
+                sc += 20
+            scored.append((sc, m))
+        if scored:
+            scored.sort(key=lambda x: x[0], reverse=True)
+            anchor = scored[0][1]
+
+        # 2. Живой ритм длины реплики (чередование коротких реакций и обычных фраз)
+        r = random.random()
+        if r < 0.25:
+            rhythm = "Ритм сейчас: сверхкороткая живая реакция на 1-3 слова (как в быстром чате, без длинных объяснений)."
+        elif r < 0.75:
+            rhythm = "Ритм сейчас: обычная разговорная реплика на 4-8 слов, метко и по делу."
+        else:
+            rhythm = "Ритм сейчас: чуть более развёрнутая живая фраза или вопрос на 8-13 слов."
+        return anchor, rhythm
+
+    def extract_thought_and_reply(self, raw_text: str) -> str:
+        # Извлекаем финальный ответ после внутреннего обдумывания [ОТВЕТ]
+        if "[ОТВЕТ]" in raw_text:
+            raw_text = raw_text.split("[ОТВЕТ]", 1)[1].strip()
+        elif "ОТВЕТ:" in raw_text:
+            raw_text = raw_text.split("ОТВЕТ:", 1)[1].strip()
+        return raw_text.strip()
+
     def get_fresh_context(self) -> list[str]:
         now_ts = datetime.now().timestamp()
         fresh = [line for ts, line in self.chat_history if ts >= now_ts - MAX_MSG_AGE_SEC]
