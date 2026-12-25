@@ -1,6 +1,21 @@
 import fcntl as _fcntl
 _SYNC_FILE = "/tmp/twitch_group_sync.json"
 
+def _update_and_get_all_statuses(my_nick: str, sent_cnt: int, is_active: bool) -> str:
+    now = time.time()
+    def _upd(d):
+        st = d.setdefault("statuses", {})
+        if is_active:
+            st[my_nick] = {"sent": sent_cnt, "ts": now}
+        else:
+            st.pop(my_nick, None)
+        # Убираем зависшие записи старше 12 минут
+        for k in list(st.keys()):
+            if now - st[k].get("ts", 0) > 720:
+                st.pop(k, None)
+        return ", ".join(f"{k}({v['sent']})" for k, v in st.items()) or "нет активных"
+    return _sync_read_write(_upd)
+
 def _check_proc_leader(my_nick: str, am_banned: bool = False) -> bool:
     now = time.time()
     def _upd(d):
@@ -606,6 +621,12 @@ async def main():
                 next_check = (datetime.now() + timedelta(seconds=OFFLINE_CHECK)).strftime("%H:%M:%S")
                 print(f"[{now_str()}] [Монитор] Статус {TARGET_CHANNEL}: ОФФЛАЙН. Проверка в {next_check}.", flush=True)
 
+            my_n = accounts[0]["nick"] if accounts else ""
+            is_act = bool(live and active_bots and not banned_nicks)
+            cur_sent = active_bots[my_n][0].total_sent if my_n in active_bots else 0
+            all_st = _update_and_get_all_statuses(my_n, cur_sent, is_act)
+            if live and _check_proc_leader(my_n, bool(banned_nicks)):
+                print(f"\033[90m[{now_str()}]\033[0m \033[95m=== #{TARGET_CHANNEL} [{category or 'Без категории'}] | Активны: {all_st} ===\033[0m", flush=True)
             await asyncio.sleep(ONLINE_CHECK if live else OFFLINE_CHECK)
 
 if __name__ == "__main__":
