@@ -269,7 +269,7 @@ class ContextChatBot(commands.Bot):
 
         bot_nick = (self.nick or "doni_love_bayanist").lower()
         clean_no_nick = re.sub(r"@\w+", "", text).strip()
-        if author not in {a["nick"].lower() for a in load_accounts()} and bot_nick in text.lower() and len(clean_no_nick) >= 3 and (now_ts - self.last_mention_reply >= 20):
+        if bot_nick in text.lower() and len(clean_no_nick) >= 3 and (now_ts - self.last_mention_reply >= 20):
             self.last_mention_reply = now_ts
             self.loop.create_task(self.reply_to_mention(message.author.name, text))
 
@@ -402,7 +402,7 @@ class ContextChatBot(commands.Bot):
 
     async def reply_to_mention(self, user: str, text: str):
         # Пауза на то, чтобы заметить и прочитать сообщение в чате
-        await asyncio.sleep(random.uniform(7.0, 12.0))
+        await asyncio.sleep(random.uniform(5.0, 9.0))
         channel = self.get_channel(TARGET_CHANNEL)
         if not channel or not self.is_live or self.is_banned:
             return
@@ -417,7 +417,7 @@ class ContextChatBot(commands.Bot):
             )
             if clean:
                 # Эмуляция скорости печати (~8-12 символов в секунду)
-                typing_delay = min(22.0, max(6.0, len(clean) * random.uniform(0.22, 0.35)))
+                typing_delay = min(15.0, max(4.5, len(clean) * random.uniform(0.14, 0.22)))
                 await asyncio.sleep(typing_delay)
                 if not self.is_live or self.is_banned:
                     return
@@ -433,7 +433,7 @@ class ContextChatBot(commands.Bot):
                 else:
                     self.last_bot_message = reply
                     self.recent_bot_replies.append(clean)
-                    self.total_sent += 1
+                    self.total_sent += 1; self.last_own_post_ts = datetime.now().timestamp()
                     _n_sent, _cnt_sent = self.acc["nick"], self.total_sent
                     _sync_read_write(lambda d: d.setdefault("sent_counts", {}).update({_n_sent: _cnt_sent}))
                     GROUP_STATE['last_post_ts'] = datetime.now().timestamp()
@@ -443,7 +443,6 @@ class ContextChatBot(commands.Bot):
             print(f"\033[90m[{now_str()}]\033[0m \033[1;91mБот ({self.nick}) Error (ответ на упоминание): {e}\033[0m", flush=True)
 
     def get_chat_speed_and_delay(self) -> tuple[int, int]:
-        return 10, random.randint(15, 25)  # FAST_TEST_MODE
         now_ts = datetime.now().timestamp()
         msgs_last_min = sum(1 for ts, _ in self.chat_history if now_ts - ts <= 60)
         if msgs_last_min >= 15:
@@ -477,7 +476,7 @@ class ContextChatBot(commands.Bot):
                 continue
 
             speed, dynamic_delay = self.get_chat_speed_and_delay()
-            eff_delay = min(target_delay, dynamic_delay)
+            eff_delay = max(75, min(target_delay, dynamic_delay))
             if DEBUG_CONTEXT and self.is_leader and (now_ts - GROUP_STATE["last_summary_ts"] >= 180):
                 GROUP_STATE["last_summary_ts"] = now_ts
                 _sd = _sync_read_write(lambda d: dict(d))
@@ -497,7 +496,7 @@ class ContextChatBot(commands.Bot):
                 continue
 
             fresh_msgs = self.get_fresh_context()
-            if self.new_messages_count < 1 or len(fresh_msgs) < MIN_NEW_MSGS:
+            if self.new_messages_count < MIN_NEW_MSGS or len(fresh_msgs) < MIN_NEW_MSGS:
                 if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
                     self.last_debug_pulse = now_ts
                     sn = (self.nick or self.acc["nick"])[:10]; m_short = srv_mod.ACTIVE_MODEL.split("/")[-1]
@@ -510,12 +509,12 @@ class ContextChatBot(commands.Bot):
                 if now_ts - d.get("last_post_ts", 0.0) < d.get("min_gap", 45):
                     return False
                 d["last_post_ts"] = now_ts
-                d["min_gap"] = 20
+                d["min_gap"] = random.randint(45, 75)
                 return True
             if not _sync_read_write(_try_book):
                 continue
             GROUP_STATE['last_post_ts'] = now_ts
-            GROUP_STATE['min_gap'] = 20
+            GROUP_STATE['min_gap'] = random.randint(45, 75)
             channel = self.get_channel(TARGET_CHANNEL)
             if not channel:
                 continue
@@ -529,7 +528,7 @@ class ContextChatBot(commands.Bot):
             for line in slice_msgs[-5:]:
                 if ": " in line:
                     author_name = line.split(": ", 1)[0].strip()
-                    if author_name.lower() != bot_nick_low and author_name.lower() not in {a["nick"].lower() for a in load_accounts()} and author_name not in recent_authors:
+                    if author_name.lower() != bot_nick_low and author_name.lower() not in GROUP_STATE['bot_nicks'] and author_name not in recent_authors:
                         recent_authors.append(author_name)
 
             if recent_authors and random.random() < 0.30:
@@ -559,7 +558,7 @@ class ContextChatBot(commands.Bot):
                     reply = re.sub(r"^(@\w+)[,:\s]+\1\b", r"\1", reply, flags=re.IGNORECASE)
                     reply = " ".join(reply.split())
                 if reply and reply.lower() not in [r.lower() for r in self.recent_bot_replies]:
-                    await asyncio.sleep(random.uniform(2.5, 4.5) + min(9.0, len(reply) * random.uniform(0.12, 0.18)))
+                    await asyncio.sleep(random.uniform(3.5, 6.0) + min(15.0, len(reply) * random.uniform(0.20, 0.30)))
                     if not self.is_live or self.is_banned:
                         continue
                     send_ts = datetime.now().timestamp()
@@ -576,7 +575,7 @@ class ContextChatBot(commands.Bot):
                         self.last_sent_time = datetime.now()
                         self.saved_last_reply = False
                         self.new_messages_count = 0
-                        self.total_sent += 1
+                        self.total_sent += 1; self.last_own_post_ts = datetime.now().timestamp()
                         _n_sent, _cnt_sent = self.acc["nick"], self.total_sent
                         _sync_read_write(lambda d: d.setdefault("sent_counts", {}).update({_n_sent: _cnt_sent}))
                         GROUP_STATE['last_post_ts'] = datetime.now().timestamp()
