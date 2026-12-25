@@ -218,8 +218,13 @@ class ContextChatBot(commands.Bot):
             print(f"\033[90m[{now_str()}]\033[0m {color_nick(message.author.name)}: {text}", flush=True)
 
     def get_fresh_context(self) -> list[str]:
-        cutoff = datetime.now().timestamp() - MAX_MSG_AGE_SEC
-        return [line for ts, line in self.chat_history if ts >= cutoff]
+        now_ts = datetime.now().timestamp()
+        fresh = [line for ts, line in self.chat_history if ts >= now_ts - MAX_MSG_AGE_SEC]
+        if len(fresh) >= 4:
+            return fresh
+        # Если чат медленный — берём последние 6 сообщений (не старше 25 минут), чтобы не терять нить
+        recent = [line for ts, line in self.chat_history if ts >= now_ts - 1500]
+        return recent[-6:]
 
     async def extract_channel_lore(self):
         existing = self.memory.get("manual_lore", []) + self.memory.get("auto_lore", [])
@@ -287,7 +292,7 @@ class ContextChatBot(commands.Bot):
 
     async def reply_to_mention(self, user: str, text: str):
         # Пауза на то, чтобы заметить и прочитать сообщение в чате
-        await asyncio.sleep(random.uniform(2.5, 5.5))
+        await asyncio.sleep(random.uniform(5.0, 9.0))
         channel = self.get_channel(TARGET_CHANNEL)
         if not channel or not self.is_live or self.is_banned:
             return
@@ -302,7 +307,7 @@ class ContextChatBot(commands.Bot):
             )
             if clean:
                 # Эмуляция скорости печати (~8-12 символов в секунду)
-                typing_delay = min(10.0, max(2.0, len(clean) * random.uniform(0.08, 0.14)))
+                typing_delay = min(15.0, max(4.5, len(clean) * random.uniform(0.14, 0.22)))
                 await asyncio.sleep(typing_delay)
                 if not self.is_live or self.is_banned:
                     return
