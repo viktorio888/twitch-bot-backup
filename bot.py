@@ -51,6 +51,7 @@ GROUP_STATE = {
     "last_summary_ts": time.time(),
     "active_map": {},
     "send_lock": asyncio.Lock(),
+    "recent_phrases": deque(maxlen=15),
 }
 
 class ContextChatBot(commands.Bot):
@@ -444,6 +445,7 @@ class ContextChatBot(commands.Bot):
                     else:
                         self.last_bot_message = reply
                         self.recent_bot_replies.append(reply)
+                        GROUP_STATE['recent_phrases'].append(reply)
                         self.last_prompt_context = context_text
                         self.last_sent_time = datetime.now()
                         self.saved_last_reply = False
