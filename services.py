@@ -14,6 +14,26 @@ from config import (
 )
 
 ACTIVE_MODEL = GROQ_MODELS[0]
+_GS = "/tmp/twitch_group_sync.json"
+def _get_cds():
+    try:
+        with open(_GS, "a+", encoding="utf-8") as f:
+            fcntl.flock(f, fcntl.LOCK_SH); f.seek(0)
+            d = json.load(f); f.flock(f, fcntl.LOCK_UN)
+            return d.get("model_cooldowns", {})
+    except Exception: return {}
+
+def _set_cd(k, ts):
+    try:
+        with open(_GS, "a+", encoding="utf-8") as f:
+            fcntl.flock(f, fcntl.LOCK_EX); f.seek(0)
+            try: d = json.load(f)
+            except Exception: d = {}
+            c = d.setdefault("model_cooldowns", {})
+            c.pop(k, None) if ts <= 0 else c.update({k: ts})
+            f.seek(0); f.truncate(); json.dump(d, f); fcntl.flock(f, fcntl.LOCK_UN)
+    except Exception: pass
+
 MODEL_COOLDOWNS = {}
 COOLDOWN_SEC = 300  # 30 минут отдыха для модели при 429
 
@@ -90,11 +110,11 @@ def fix_twitch_emotes(text: str) -> str:
 
 def get_prioritized_models() -> list[str]:
     now = time.time()
-    ready = [m for m in GROQ_MODELS if now >= MODEL_COOLDOWNS.get(m, 0)]
+    ready = [m for m in GROQ_MODELS if now >= _get_cds().get(m, 0)]
     if ready:
         return ready
     # Если все в кулдауне — пробуем ту, у которой таймер истекает раньше всех
-    return sorted(GROQ_MODELS, key=lambda m: MODEL_COOLDOWNS.get(m, 0))
+    return sorted(GROQ_MODELS, key=lambda m: _get_cds().get(m, 0))
 
 def check_initial_groq_model() -> str:
     global ACTIVE_MODEL
@@ -124,7 +144,7 @@ def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_
                 last_err = RuntimeError(f"Модель {model_name} вернула пустой ответ")
                 continue
 
-            MODEL_COOLDOWNS.pop(model_name, None)
+            _set_cd(model_name, 0)
             if model_name != ACTIVE_MODEL:
                 direction = "Вернулся на приоритетную модель" if GROQ_MODELS.index(model_name) < GROQ_MODELS.index(ACTIVE_MODEL) else "Переключился на резерв"
                 print(f"[{now_str()}] [API Groq] {direction}: {model_name}", flush=True)
@@ -135,10 +155,10 @@ def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_
             last_err = e
             err_s = str(e).lower()
             if "429" in err_s or "rate_limit" in err_s:
-                MODEL_COOLDOWNS[model_name] = time.time() + COOLDOWN_SEC
+                _set_cd(model_name, time.time() + COOLDOWN_SEC)
                 continue
             if any(k in err_s for k in ["404", "does not exist", "decommissioned"]):
-                MODEL_COOLDOWNS[model_name] = time.time() + 86400
+                _set_cd(model_name, time.time() + 86400)
                 continue
             raise e
     raise last_err
