@@ -1,6 +1,23 @@
 import fcntl as _fcntl
 _SYNC_FILE = "/tmp/twitch_group_sync.json"
 
+def _check_proc_leader(my_nick: str, am_banned: bool = False) -> bool:
+    now = time.time()
+    def _upd(d):
+        if am_banned:
+            if d.get("leader") == my_nick:
+                d["leader"] = ""
+                d["leader_hb"] = 0.0
+            return False
+        cur = d.get("leader", "")
+        hb = d.get("leader_hb", 0.0)
+        if not cur or cur == my_nick or (now - hb > 20.0):
+            d["leader"] = my_nick
+            d["leader_hb"] = now
+            return True
+        return False
+    return _sync_read_write(_upd)
+
 def _sync_read_write(fn):
     os.makedirs("/tmp", exist_ok=True)
     with open(_SYNC_FILE, "a+", encoding="utf-8") as f:
@@ -211,7 +228,7 @@ class ContextChatBot(commands.Bot):
         me = (self.nick or self.acc['nick']).lower()
         if not GROUP_STATE['leader_nick']:
             GROUP_STATE['leader_nick'] = me
-        self.is_leader = (os.environ.get('BOT_IS_LEADER', '1') == '1') if 'BOT_SINGLE_INDEX' in os.environ else (GROUP_STATE['leader_nick'] == me)
+        self.is_leader = _check_proc_leader(me, self.is_banned)
         if message.echo or not message.author:
             return
         author = message.author.name.lower()
@@ -572,7 +589,8 @@ async def main():
 
                 next_check = (datetime.now() + timedelta(seconds=ONLINE_CHECK)).strftime("%H:%M:%S")
                 summary = ", ".join(f"{n}(отпр:{b.total_sent})" for n, (b, _) in active_bots.items()) or "нет активных (все в бане или нет прав)"
-                if os.environ.get("BOT_IS_LEADER", "1") == "1":
+                my_acc_n = accounts[0]["nick"].lower() if accounts else ""
+                if _check_proc_leader(my_acc_n, bool(banned_nicks)):
                     print(f"[{now_str()}] [Монитор] #{TARGET_CHANNEL} ОНЛАЙН [{category or 'Без категории'}] | Активны: {summary}. Проверка в {next_check}.", flush=True)
             else:
                 if active_bots:
