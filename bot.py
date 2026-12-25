@@ -86,7 +86,7 @@ class ContextChatBot(commands.Bot):
             save_memory(TARGET_CHANNEL, self.memory)
         self.connected_at = datetime.now()
         sn = (self.nick or self.acc["nick"])[:10]
-        print(f"\033[90m[{now_str()}]\033[0m \033[1;96m[{sn}|{self.role_name}] В чате (личных эталонов: {len(self.style_memory['good_examples'])})\033[0m", flush=True)
+        print(f"\033[90m[{now_str()}]\033[0m \033[1;96m[{(self.nick or self.acc['nick'])[:10]}|{self.role_name}] В чате #{TARGET_CHANNEL}\033[0m", flush=True)
         self.loop.create_task(self.chatter_loop())
 
     async def event_raw_notice(self, data: str):

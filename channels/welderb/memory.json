@@ -52,5 +52,8 @@
     "дарова": 1,
     "каловики": 1
   },
-  "good_examples": []
+  "good_examples": [],
+  "auto_lore": [],
+  "regulars": {},
+  "manual_lore": []
 }
