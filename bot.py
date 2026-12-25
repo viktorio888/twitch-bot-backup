@@ -331,7 +331,7 @@ class ContextChatBot(commands.Bot):
                     self.total_sent += 1
                     GROUP_STATE['last_post_ts'] = datetime.now().timestamp()
                     GROUP_STATE['min_gap'] = random.randint(35, 65)
-                    print(f"\033[90m[{now_str()}]\033[0m \033[1;92mБот ({self.nick}) Send (ответ @{user}): {reply}\033[0m", flush=True)
+                    print(f"\033[90m[{now_str()}]\033[0m \033[1;92m[{self.nick} | {self.role_name}] Ответ @{user}: {reply}\033[0m", flush=True)
         except Exception as e:
             print(f"\033[90m[{now_str()}]\033[0m \033[1;91mБот ({self.nick}) Error (ответ на упоминание): {e}\033[0m", flush=True)
 
@@ -455,7 +455,7 @@ class ContextChatBot(commands.Bot):
                         GROUP_STATE['min_gap'] = random.randint(35, 65)
                         last_action_ts = datetime.now().timestamp()
                         _, target_delay = self.get_chat_speed_and_delay()
-                        print(f"\033[90m[{now_str()}]\033[0m \033[1;92m[{self.nick}|{self.role_name}] [{(self.nick or self.acc['nick'])[:10]}|{self.role_name}] Send ({speed}/мин): {reply}\033[0m", flush=True)
+                        print(f"\033[90m[{now_str()}]\033[0m \033[1;92m[{self.nick}|{self.role_name}] [{self.nick} | {self.role_name}] Доставлено в чат ({speed}/мин): {reply}\033[0m", flush=True)
                         if DEBUG_CONTEXT:
                             trig = " // ".join(fresh_msgs[-3:])
                             print(f"\033[90m   ↳ Контекст (последние 3): {trig}\033[0m", flush=True)
