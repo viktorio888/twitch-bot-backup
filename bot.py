@@ -572,7 +572,8 @@ async def main():
 
                 next_check = (datetime.now() + timedelta(seconds=ONLINE_CHECK)).strftime("%H:%M:%S")
                 summary = ", ".join(f"{n}(отпр:{b.total_sent})" for n, (b, _) in active_bots.items()) or "нет активных (все в бане или нет прав)"
-                print(f"[{now_str()}] [Монитор] #{TARGET_CHANNEL} ОНЛАЙН [{category or 'Без категории'}] | Активны: {summary}. Проверка в {next_check}.", flush=True)
+                if os.environ.get("BOT_IS_LEADER", "1") == "1":
+                    print(f"[{now_str()}] [Монитор] #{TARGET_CHANNEL} ОНЛАЙН [{category or 'Без категории'}] | Активны: {summary}. Проверка в {next_check}.", flush=True)
             else:
                 if active_bots:
                     print(f"[{now_str()}] [Монитор] #{TARGET_CHANNEL} ОФФЛАЙН. Отключаю всех ботов ({len(active_bots)})...", flush=True)
