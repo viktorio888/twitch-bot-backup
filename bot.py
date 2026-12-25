@@ -372,7 +372,7 @@ class ContextChatBot(commands.Bot):
                     return
 
                 clean = re.sub(rf"^@{re.escape(user)}[,:\s]*", "", clean, flags=re.IGNORECASE).strip()
-                clean = " ".join(clean.split())
+                clean = re.sub(r",(\s+[A-Za-z0-9_]+)$", r"\1", " ".join(clean.split())).rstrip(",")
                 reply = f"@{user} {clean}"
                 send_ts = datetime.now().timestamp()
                 await channel.send(reply[:200])
@@ -606,7 +606,7 @@ async def main():
                 summary = ", ".join(f"{n}(отпр:{b.total_sent})" for n, (b, _) in active_bots.items()) or "нет активных (все в бане или нет прав)"
                 my_acc_n = accounts[0]["nick"].lower() if accounts else ""
                 if _check_proc_leader(my_acc_n, bool(banned_nicks)):
-                    print(f"[{now_str()}] [Монитор] #{TARGET_CHANNEL} ОНЛАЙН [{category or 'Без категории'}] | Активны: {summary}. Проверка в {next_check}.", flush=True)
+                    pass
             else:
                 if active_bots:
                     print(f"[{now_str()}] [Монитор] #{TARGET_CHANNEL} ОФФЛАЙН. Отключаю всех ботов ({len(active_bots)})...", flush=True)
@@ -626,7 +626,7 @@ async def main():
             cur_sent = active_bots[my_n][0].total_sent if my_n in active_bots else 0
             all_st = _update_and_get_all_statuses(my_n, cur_sent, is_act)
             if live and _check_proc_leader(my_n, bool(banned_nicks)):
-                print(f"\033[90m[{now_str()}]\033[0m \033[95m=== #{TARGET_CHANNEL} [{category or 'Без категории'}] | Активны: {all_st} ===\033[0m", flush=True)
+                pass
             await asyncio.sleep(ONLINE_CHECK if live else OFFLINE_CHECK)
 
 if __name__ == "__main__":
