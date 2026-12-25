@@ -47,10 +47,17 @@ def _set_cd(k, ts):
 MODEL_COOLDOWNS = {}
 COOLDOWN_SEC = 300  # 30 минут отдыха для модели при 429
 
-ai_client = OpenAI(
-    api_key=GROQ_API_KEY,
-    base_url="https://" + "api." + "groq.com" + "/openai/v1",
-)
+def _load_groq_keys() -> list[str]:
+    try:
+        sec = json.load(open("/root/twitch-chatter/secrets.json", encoding="utf-8"))
+        ks = sec.get("groq_api_keys") or [sec.get("groq_api_key", GROQ_API_KEY)]
+        return [k for k in ks if k]
+    except Exception:
+        return [GROQ_API_KEY]
+
+_GROQ_BASE = "https://" + "api." + "groq.com" + "/openai/v1"
+ai_clients = [OpenAI(api_key=k, base_url=_GROQ_BASE) for k in _load_groq_keys()]
+ai_client = ai_clients[0]
 
 def now_str() -> str:
     return datetime.now().strftime("%H:%M:%S")
@@ -135,7 +142,11 @@ def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_
     global ACTIVE_MODEL
     last_err = None
     candidates = get_prioritized_models()
-    for model_name in candidates:
+    pairs = [(k_i, m) for m in candidates for k_i in range(len(ai_clients))]
+    pairs.sort(key=lambda x: _get_cds().get(f"{x[0]}:{x[1]}", 0))
+    for k_i, model_name in pairs:
+        if time.time() < _get_cds().get(f"{k_i}:{model_name}", 0):
+            continue
         try:
             kwargs = {
                 "model": model_name,
@@ -147,14 +158,14 @@ def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_
             if "gpt-oss" in model_name:
                 kwargs["reasoning_effort"] = "low"
 
-            response = ai_client.chat.completions.create(**kwargs)
+            response = ai_clients[k_i].chat.completions.create(**kwargs)
             raw = response.choices[0].message.content or ""
             clean = raw.split("</" + "think>")[-1].strip().replace("\n", " ")
             if not clean:
                 last_err = RuntimeError(f"Модель {model_name} вернула пустой ответ")
                 continue
 
-            _set_cd(model_name, 0)
+            _set_cd(f"{k_i}:{model_name}", 0)
             if model_name != ACTIVE_MODEL:
                 direction = "Вернулся на приоритетную модель" if GROQ_MODELS.index(model_name) < GROQ_MODELS.index(ACTIVE_MODEL) else "Переключился на резерв"
                 pass
@@ -165,10 +176,10 @@ def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_
             last_err = e
             err_s = str(e).lower()
             if "429" in err_s or "rate_limit" in err_s:
-                _set_cd(model_name, time.time() + COOLDOWN_SEC)
+                _set_cd(f"{k_i}:{model_name}", time.time() + COOLDOWN_SEC)
                 continue
             if any(k in err_s for k in ["404", "does not exist", "decommissioned"]):
-                _set_cd(model_name, time.time() + 86400)
+                _set_cd(f"{k_i}:{model_name}", time.time() + 86400)
                 continue
             raise e
     raise last_err
