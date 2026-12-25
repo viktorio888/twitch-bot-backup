@@ -47,6 +47,8 @@ GROUP_STATE = {
     "api_pause_until": 0.0,
     "bot_nicks": set(),
     "leader_nick": "",
+    "last_summary_ts": 0.0,
+    "active_map": {},
 }
 
 class ContextChatBot(commands.Bot):
@@ -364,12 +366,21 @@ class ContextChatBot(commands.Bot):
 
             speed, dynamic_delay = self.get_chat_speed_and_delay()
             eff_delay = min(target_delay, dynamic_delay)
+            if DEBUG_CONTEXT and self.is_leader and (now_ts - GROUP_STATE["last_summary_ts"] >= 120):
+                GROUP_STATE["last_summary_ts"] = now_ts
+                m_short = srv_mod.ACTIVE_MODEL.split("/")[-1]
+                cat_s = self.current_category or "Без категории"
+                amap = GROUP_STATE.get("active_map", {})
+                st_list = ", ".join(f"{n[:10]}:{b.total_sent}" for n, (b, _) in amap.items()) or "нет"
+                print(f"\033[90m[{now_str()}]\033[0m \033[94m[Сводка #{TARGET_CHANNEL}] {cat_s} | темп {speed}/мин | буфер {len(self.chat_history)} | {m_short} | отпр: {st_list}\033[0m", flush=True)
+
             if now_ts - last_action_ts < eff_delay:
                 if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
                     self.last_debug_pulse = now_ts
                     wl = max(0, int(eff_delay - (now_ts - last_action_ts)))
                     sn = (self.nick or self.acc["nick"])[:10]; m_short = srv_mod.ACTIVE_MODEL.split("/")[-1]; gap_rem = max(0, int(GROUP_STATE["min_gap"] - (now_ts - GROUP_STATE["last_post_ts"])))
-                    print(f"\033[90m[{now_str()}] [{sn}|{self.role_name}] КД {wl}с (эстафета {gap_rem}с) | темп {speed}/мин | репл {self.new_messages_count}/{MIN_NEW_MSGS} | {m_short}\033[0m", flush=True)
+                    gap_str = f" (эстафета {gap_rem}с)" if gap_rem > 0 else ""
+                    print(f"\033[90m[{now_str()}] [{sn}|{self.role_name}] КД {wl}с{gap_str}\033[0m", flush=True)
                 continue
 
             fresh_msgs = self.get_fresh_context()
@@ -377,7 +388,7 @@ class ContextChatBot(commands.Bot):
                 if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
                     self.last_debug_pulse = now_ts
                     sn = (self.nick or self.acc["nick"])[:10]; m_short = srv_mod.ACTIVE_MODEL.split("/")[-1]
-                    print(f"\033[90m[{now_str()}] [{sn}|{self.role_name}] Жду чат ({self.new_messages_count}/{MIN_NEW_MSGS} репл, буфер {len(fresh_msgs)}) | {m_short}\033[0m", flush=True)
+                    print(f"\033[90m[{now_str()}] [{sn}|{self.role_name}] Жду чат ({self.new_messages_count}/{MIN_NEW_MSGS} репл)\033[0m", flush=True)
                 last_action_ts = now_ts
                 _, target_delay = self.get_chat_speed_and_delay()
                 continue
@@ -467,6 +478,7 @@ def _ignore_ws_cancel(loop, context):
 async def main():
     asyncio.get_running_loop().set_exception_handler(_ignore_ws_cancel)
     active_bots = {}  # nick -> (bot_instance, asyncio_task)
+    GROUP_STATE['active_map'] = active_bots
     banned_nicks = {}  # (channel, nick) -> True
 
     async with aiohttp.ClientSession() as session:
