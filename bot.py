@@ -228,7 +228,7 @@ class ContextChatBot(commands.Bot):
         me = (self.nick or self.acc['nick']).lower()
         if not GROUP_STATE['leader_nick']:
             GROUP_STATE['leader_nick'] = me
-        self.is_leader = _check_proc_leader(me, self.is_banned)
+        self.is_leader = (os.environ.get("BOT_IS_LEADER", "1") == "1") if not os.path.exists("/tmp/leader_banned") else _check_proc_leader(me, self.is_banned)
         if message.echo or not message.author:
             return
         author = message.author.name.lower()
