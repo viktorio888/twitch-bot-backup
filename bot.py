@@ -85,11 +85,8 @@ class ContextChatBot(commands.Bot):
             self.memory["auto_lore"] = []
             save_memory(TARGET_CHANNEL, self.memory)
         self.connected_at = datetime.now()
-        print(
-            f"[{now_str()}] Подключен как {self.nick} [{self.role_name}] к #{TARGET_CHANNEL} "
-            f"(память: {len(self.memory['slang'])} слов, {len(self.memory['good_examples'])} примеров)",
-            flush=True,
-        )
+        sn = (self.nick or self.acc["nick"])[:10]
+        print(f"\033[90m[{now_str()}]\033[0m \033[1;96m[{sn}|{self.role_name}] В чате (личных эталонов: {len(self.style_memory['good_examples'])})\033[0m", flush=True)
         self.loop.create_task(self.chatter_loop())
 
     async def event_raw_notice(self, data: str):
@@ -505,7 +502,7 @@ async def main():
                     b_obj.is_live = True
                     b_task = asyncio.create_task(b_obj.start())
                     active_bots[nick] = (b_obj, b_task)
-                    role_tag = f"{acc.get('role')} | ЛИДЕР ПАМЯТИ" if is_leader else acc.get("role")
+                    role_tag = f"{acc.get('role')}" if is_leader else acc.get("role")
                     print(f"[{now_str()}] [Старт] {nick} [{role_tag}] -> #{TARGET_CHANNEL} ({reason}) | Модель: {ready_model}", flush=True)
                     await asyncio.sleep(random.uniform(3.0, 7.0))
 
