@@ -391,7 +391,7 @@ class ContextChatBot(commands.Bot):
         return (
             "Ты обычный живой зритель в чате на Twitch. Напиши ОДНУ короткую, грамотную и естественную реплику (до 80 символов) "
             "строго по теме самого интересного свежего сообщения в чате. "
-            "Пиши простым разговорным русским языком (имена пиши по-дружески, например «юля» вместо «юлия», без официальщины), "
+            "Пиши простым разговорным русским языком (ники зрителей из чата пиши строго оригинальной латиницей без замены букв на русские), "
             "с маленькой буквы, без точки в конце и строго без банвордов Twitch. "
             "Следи за грамматикой, не выдумывай несуществующие слова и пиши названия игр по-русски (дота, кс). "
             "Общайся как свой человек, без наивных вопросов. Смайлы (Kappa, LUL, PogChamp, BibleThump, NotLikeThis, 4Head, ResidentSleeper, WutFace, SeemsGood) "
@@ -424,7 +424,7 @@ class ContextChatBot(commands.Bot):
 
                 clean = re.sub(rf"^@{re.escape(user)}[,:\s]*", "", clean, flags=re.IGNORECASE).strip()
                 clean = re.sub(r",(\s+[A-Za-z0-9_]+)$", r"\1", " ".join(clean.split())).rstrip(",")
-                clean = re.sub(r"^@\w+[,:\s]*", "", clean).strip(); reply = f"@{user} {clean}"
+                reply = f"@{user} {clean}"
                 send_ts = datetime.now().timestamp()
                 await channel.send(reply[:200])
                 await asyncio.sleep(1.2)
@@ -443,7 +443,6 @@ class ContextChatBot(commands.Bot):
             print(f"\033[90m[{now_str()}]\033[0m \033[1;91mБот ({self.nick}) Error (ответ на упоминание): {e}\033[0m", flush=True)
 
     def get_chat_speed_and_delay(self) -> tuple[int, int]:
-        return 10, random.randint(15, 25)  # FAST_TEST_MODE
         now_ts = datetime.now().timestamp()
         msgs_last_min = sum(1 for ts, _ in self.chat_history if now_ts - ts <= 60)
         if msgs_last_min >= 15:
@@ -497,7 +496,7 @@ class ContextChatBot(commands.Bot):
                 continue
 
             fresh_msgs = self.get_fresh_context()
-            if self.new_messages_count < 1 or len(fresh_msgs) < MIN_NEW_MSGS:
+            if self.new_messages_count < MIN_NEW_MSGS or len(fresh_msgs) < MIN_NEW_MSGS:
                 if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
                     self.last_debug_pulse = now_ts
                     sn = (self.nick or self.acc["nick"])[:10]; m_short = srv_mod.ACTIVE_MODEL.split("/")[-1]
@@ -510,12 +509,12 @@ class ContextChatBot(commands.Bot):
                 if now_ts - d.get("last_post_ts", 0.0) < d.get("min_gap", 45):
                     return False
                 d["last_post_ts"] = now_ts
-                d["min_gap"] = 20
+                d["min_gap"] = random.randint(45, 75)
                 return True
             if not _sync_read_write(_try_book):
                 continue
             GROUP_STATE['last_post_ts'] = now_ts
-            GROUP_STATE['min_gap'] = 20
+            GROUP_STATE['min_gap'] = random.randint(45, 75)
             channel = self.get_channel(TARGET_CHANNEL)
             if not channel:
                 continue
