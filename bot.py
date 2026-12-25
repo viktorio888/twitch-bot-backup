@@ -273,7 +273,7 @@ class ContextChatBot(commands.Bot):
             self.last_mention_reply = now_ts
             self.loop.create_task(self.reply_to_mention(message.author.name, text))
 
-        if self.is_leader and author not in _INIT_BOT_NICKS:
+        if self.is_leader and author not in {a["nick"].lower() for a in load_accounts()}:
             print(f"\033[90m[{now_str()}]\033[0m {color_nick(message.author.name)}: {text}", flush=True)
 
     def pick_anchor_and_rhythm(self, fresh_msgs: list[str]) -> tuple[str, str]:
