@@ -58,6 +58,9 @@ LEET_MAP = str.maketrans({
     "0": "о", "1": "и", "3": "е", "4": "а", "6": "б", "@": "а", "$": "s"
 })
 
+RX_SOFT_MAT = re.compile(r"\b(бля\w*|сук\w*|хуй\w*|хуе\w*|пизд\w*|еба\w*|ёба\w*|наху\w*|поху\w*|залуп\w*)\b", re.IGNORECASE)
+TRASH_CHANNELS = {"bayanist", "mochikooke"}
+
 def contains_tos_banword(text: str) -> bool:
     low = text.lower()
     # Проверяем исходный текст и нормализованный (без цифр-заменителей и лишних пробелов)

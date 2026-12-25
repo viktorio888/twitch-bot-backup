@@ -35,6 +35,7 @@ NOTICE_TRANSLATIONS = {
     "msg_ratelimit": "превышен лимит сообщений за 30 секунд",
     "msg_r9k": "сообщение не уникально (режим R9K)",
     "msg_rejected": "заблокировано автомодератором канала (AutoMod)",
+    "msg_automod_held": "удержано AutoMod канала на проверку",
     "msg_rejected_mandatory": "запрещённое слово (фильтр канала)",
     "msg_channel_suspended": "канал заблокирован на Twitch",
 }
