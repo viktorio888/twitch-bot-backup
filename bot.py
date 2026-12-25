@@ -236,7 +236,8 @@ class ContextChatBot(commands.Bot):
             self.loop.create_task(self.extract_channel_lore())
 
         bot_nick = (self.nick or "doni_love_bayanist").lower()
-        if bot_nick in text.lower() and (now_ts - self.last_mention_reply >= 15):
+        clean_no_nick = re.sub(r"@\w+", "", text).strip()
+        if bot_nick in text.lower() and len(clean_no_nick) >= 3 and (now_ts - self.last_mention_reply >= 20):
             self.last_mention_reply = now_ts
             self.loop.create_task(self.reply_to_mention(message.author.name, text))
 

@@ -14,7 +14,7 @@ from config import (
 
 ACTIVE_MODEL = GROQ_MODELS[0]
 MODEL_COOLDOWNS = {}
-COOLDOWN_SEC = 1800  # 30 минут отдыха для модели при 429
+COOLDOWN_SEC = 300  # 30 минут отдыха для модели при 429
 
 ai_client = OpenAI(
     api_key=GROQ_API_KEY,
