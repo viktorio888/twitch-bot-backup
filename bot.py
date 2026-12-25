@@ -555,6 +555,9 @@ class ContextChatBot(commands.Bot):
                     reply = re.sub(r"^(@\w+)[,:\s]+\1\b", r"\1", reply, flags=re.IGNORECASE)
                     reply = " ".join(reply.split())
                 if reply and reply.lower() not in [r.lower() for r in self.recent_bot_replies]:
+                    await asyncio.sleep(random.uniform(2.5, 4.5) + min(9.0, len(reply) * random.uniform(0.12, 0.18)))
+                    if not self.is_live or self.is_banned:
+                        continue
                     send_ts = datetime.now().timestamp()
                     await channel.send(reply[:200])
                     await asyncio.sleep(1.2)
