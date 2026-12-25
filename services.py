@@ -245,7 +245,7 @@ def save_accounts(accs: list[dict]):
     json.dump(accs, open(ACCOUNTS_FILE, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 
 def get_bot_style_path(channel: str, nick: str) -> str:
-    bdir = os.path.join(CHANNELS_DIR, channel.lower(), "bots")
+    bdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "channels", channel.lower(), "bots")
     os.makedirs(bdir, exist_ok=True)
     return os.path.join(bdir, f"{nick.lower()}.json")
 
