@@ -402,7 +402,7 @@ class ContextChatBot(commands.Bot):
 
     async def reply_to_mention(self, user: str, text: str):
         # Пауза на то, чтобы заметить и прочитать сообщение в чате
-        await asyncio.sleep(random.uniform(5.0, 9.0))
+        await asyncio.sleep(random.uniform(7.0, 12.0))
         channel = self.get_channel(TARGET_CHANNEL)
         if not channel or not self.is_live or self.is_banned:
             return
@@ -417,7 +417,7 @@ class ContextChatBot(commands.Bot):
             )
             if clean:
                 # Эмуляция скорости печати (~8-12 символов в секунду)
-                typing_delay = min(15.0, max(4.5, len(clean) * random.uniform(0.14, 0.22)))
+                typing_delay = min(22.0, max(6.0, len(clean) * random.uniform(0.22, 0.35)))
                 await asyncio.sleep(typing_delay)
                 if not self.is_live or self.is_banned:
                     return
