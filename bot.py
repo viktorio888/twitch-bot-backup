@@ -284,6 +284,8 @@ class ContextChatBot(commands.Bot):
         for m in candidates:
             body = m.split(":", 1)[1].strip()
             sc = len(body)
+            if body.startswith("@"):
+                sc -= 60
             if "?" in body:
                 sc += 35
             if any(ch in body for ch in ["!", ")", "хах", "ахах", "lul", "kekw"]):
@@ -516,7 +518,7 @@ class ContextChatBot(commands.Bot):
             if not channel:
                 continue
 
-            slice_msgs = fresh_msgs[-(8 if speed >= 15 else CONTEXT_SIZE):]
+            slice_msgs = fresh_msgs[-(5 if speed >= 15 else 4):]
             context_text = "\n".join(slice_msgs)
 
             # Собираем ники зрителей из последних 5 сообщений (кроме самого бота)
