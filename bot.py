@@ -157,7 +157,7 @@ class ContextChatBot(commands.Bot):
         msg_id = m.group(1) if m else "unknown"
         if msg_id == "msg_banned":
             print(f"[{now_str()}] [БАН] {self.nick} забанен на #{TARGET_CHANNEL}! Останавливаюсь.", flush=True)
-            self.is_banned = True
+            self.is_banned = True; _check_proc_leader((self.nick or self.acc["nick"]).lower(), True)
             if self.is_leader:
                 GROUP_STATE['leader_nick'] = ''
             save_bot_style(TARGET_CHANNEL, self.acc["nick"], self.style_memory)
@@ -245,7 +245,7 @@ class ContextChatBot(commands.Bot):
         me = (self.nick or self.acc['nick']).lower()
         if not GROUP_STATE['leader_nick']:
             GROUP_STATE['leader_nick'] = me
-        self.is_leader = (os.environ.get("BOT_IS_LEADER", "1") == "1") if not os.path.exists("/tmp/leader_banned") else _check_proc_leader(me, self.is_banned)
+        self.is_leader = _check_proc_leader(me, self.is_banned)
         if message.echo or not message.author:
             return
         author = message.author.name.lower()
