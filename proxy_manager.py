@@ -6,7 +6,7 @@ import time
 import aiohttp
 from aiohttp_socks import ProxyConnector
 
-PROXY_FEED_URL = "https://" + "raw." + "https://githubusercontent.com"
+PROXY_FEED_URL = "https://raw." + "https://githubusercontent.com"
 CACHE_FILE = "/tmp/twitch_working_socks5.json"
 ALLOWED_COUNTRIES = {
     "US", "CA", "DE", "NL", "GB", "FR", "FI", "SE", "PL", "CZ", "AT", "CH",
