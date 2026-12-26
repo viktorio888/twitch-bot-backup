@@ -242,7 +242,9 @@ async def check_can_chat_on_channel(session: aiohttp.ClientSession, app_token: s
     clean_token = chat_token_raw.replace("oauth:", "")
     val_url = "https://" + "id." + "twitch.tv" + "/oauth2/validate"
     async with session.get(val_url, headers={"Authorization": f"OAuth {clean_token}"}) as resp:
-        bot_user_id = (await resp.json()).get("user_id")
+        _vdata = await resp.json()
+        bot_user_id = _vdata.get("user_id")
+        tok_client_id = _vdata.get("client_id") or APP_CLIENT_ID
 
     app_headers = {"Client-ID": APP_CLIENT_ID, "Authorization": f"Bearer {app_token}"}
     u_url = "https://" + "api." + "twitch.tv" + f"/helix/users?login={channel_login.lower()}"
@@ -265,7 +267,7 @@ async def check_can_chat_on_channel(session: aiohttp.ClientSession, app_token: s
         req_mins = settings.get("follower_mode_duration") or 0
         if not bot_user_id:
             return False, "не удалось проверить ID бота"
-        user_headers = {"Client-ID": APP_CLIENT_ID, "Authorization": f"Bearer {clean_token}"}
+        user_headers = {"Client-ID": tok_client_id, "Authorization": f"Bearer {clean_token}"}
         f_url = "https://" + "api." + "twitch.tv" + f"/helix/channels/followed?user_id={bot_user_id}&broadcaster_id={broadcaster_id}"
         async with session.get(f_url, headers=user_headers) as resp:
             followed = (await resp.json()).get("data", [])
