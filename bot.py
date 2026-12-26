@@ -619,7 +619,18 @@ async def main():
         app_token = await get_app_access_token(session)
         while True:
             try:
-                live, category, title = await get_stream_info(session, app_token, TARGET_CHANNEL)
+                my_chk_n = accounts[0]["nick"].lower() if accounts else ""
+                if _check_proc_leader(my_chk_n, bool(banned_nicks)):
+                    live, category, title = await get_stream_info(session, app_token, TARGET_CHANNEL)
+                    _sync_read_write(lambda d: d.update({"is_live": live, "category": category, "title": title, "live_ts": time.time()}))
+                else:
+                    _sd_live = _sync_read_write(lambda d: dict(d))
+                    if time.time() - _sd_live.get("live_ts", 0) > OFFLINE_CHECK * 2:
+                        live, category, title = await get_stream_info(session, app_token, TARGET_CHANNEL)
+                    else:
+                        live = _sd_live.get("is_live", False)
+                        category = _sd_live.get("category", "")
+                        title = _sd_live.get("title", "")
             except PermissionError:
                 app_token = await get_app_access_token(session)
                 live, category, title = await get_stream_info(session, app_token, TARGET_CHANNEL)
