@@ -65,6 +65,37 @@ from config import (
 )
 import services as srv_mod
 from services import load_accounts, load_bot_style, save_bot_style, refresh_account_token
+import aiohttp as _aiohttp_orig
+import socket as _socket
+from urllib.parse import urlparse as _urlparse
+from aiohttp_socks import ProxyConnector as _ProxyConnector
+
+_BOT_IDX = int(os.environ.get("BOT_SINGLE_INDEX", "0"))
+
+def _pick_alive_proxy(idx: int) -> str | None:
+    try:
+        accs = json.load(open("/root/twitch-chatter/accounts.json", encoding="utf-8"))
+        if 0 <= idx < len(accs) and accs[idx].get("proxy"):
+            cand = accs[idx]["proxy"]
+            u = _urlparse(cand)
+            with _socket.create_connection((u.hostname, int(u.port)), timeout=3.0):
+                return cand
+    except Exception:
+        pass
+    return None
+
+_ACTIVE_PROXY = _pick_alive_proxy(_BOT_IDX)
+if _ACTIVE_PROXY:
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] [Proxy #{_BOT_IDX+1}] Назначен SOCKS5: {_ACTIVE_PROXY.split('@')[-1]}", flush=True)
+
+_OrigClientSession = _aiohttp_orig.ClientSession
+def _proxied_session_factory(*args, **kwargs):
+    if _ACTIVE_PROXY and "connector" not in kwargs:
+        kwargs["connector"] = _ProxyConnector.from_url(_ACTIVE_PROXY, rdns=True)
+    return _OrigClientSession(*args, **kwargs)
+
+_aiohttp_orig.ClientSession = _proxied_session_factory
+
 from services import (
     now_str, load_memory, save_memory, check_initial_groq_model,
     call_groq_with_fallback, ensure_valid_chat_token,
@@ -271,7 +302,7 @@ class ContextChatBot(commands.Bot):
 
         bot_nick = (self.nick or "doni_love_bayanist").lower()
         clean_no_nick = re.sub(r"@\w+", "", text).strip()
-        if bot_nick in text.lower() and len(clean_no_nick) >= 3 and (now_ts - self.last_mention_reply >= 20):
+        if author not in ALL_BOT_NICKS and bot_nick in text.lower() and len(clean_no_nick) >= 3 and (now_ts - self.last_mention_reply >= 35):
             self.last_mention_reply = now_ts
             self.loop.create_task(self.reply_to_mention(message.author.name, text))
 
@@ -280,7 +311,7 @@ class ContextChatBot(commands.Bot):
 
     def pick_anchor_and_rhythm(self, fresh_msgs: list[str]) -> tuple[str, str]:
         # 1. Выбираем живую "якорную" реплику зрителя (приоритет вопросам и эмоциональным фразам)
-        candidates = [m for m in fresh_msgs[-5:] if ":" in m]
+        candidates = [m for m in fresh_msgs[-5:] if ":" in m and m.split(":", 1)[0].strip().lower() not in ALL_BOT_NICKS]
         anchor = candidates[-1] if candidates else ""
         scored = []
         for m in candidates:
@@ -343,7 +374,7 @@ class ContextChatBot(commands.Bot):
                 auts = [m.split(":", 1)[0].strip().lower() for m in self.lore_buffer if ":" in m]
                 if auts:
                     tv = Counter(auts).most_common(1)[0][0]
-                    if tv not in GROUP_STATE["bot_nicks"]:
+                    if tv not in ALL_BOT_NICKS:
                         vl = [m for m in self.lore_buffer if m.lower().startswith(tv + ":")][-4:]
                         if vl:
                             nr = await asyncio.to_thread(call_groq_with_fallback, [{"role": "user", "content": f"В 3-5 словах опиши манеру или интерес зрителя {tv} по этим сообщениям:\n" + "\n".join(vl)}], 0.3, 0.0, 45)
@@ -404,7 +435,7 @@ class ContextChatBot(commands.Bot):
 
     async def reply_to_mention(self, user: str, text: str):
         # Пауза на то, чтобы заметить и прочитать сообщение в чате
-        await asyncio.sleep(random.uniform(5.0, 9.0))
+        await asyncio.sleep(random.uniform(8.0, 14.0))
         channel = self.get_channel(TARGET_CHANNEL)
         if not channel or not self.is_live or self.is_banned:
             return
@@ -419,7 +450,7 @@ class ContextChatBot(commands.Bot):
             )
             if clean:
                 # Эмуляция скорости печати (~8-12 символов в секунду)
-                typing_delay = min(15.0, max(4.5, len(clean) * random.uniform(0.14, 0.22)))
+                typing_delay = min(24.0, max(7.0, len(clean) * random.uniform(0.24, 0.36)))
                 await asyncio.sleep(typing_delay)
                 if not self.is_live or self.is_banned:
                     return
@@ -530,7 +561,7 @@ class ContextChatBot(commands.Bot):
             for line in slice_msgs[-5:]:
                 if ": " in line:
                     author_name = line.split(": ", 1)[0].strip()
-                    if author_name.lower() != bot_nick_low and author_name.lower() not in GROUP_STATE['bot_nicks'] and author_name not in recent_authors:
+                    if author_name.lower() != bot_nick_low and author_name.lower() not in ALL_BOT_NICKS and author_name not in recent_authors:
                         recent_authors.append(author_name)
 
             if recent_authors and random.random() < 0.30:
@@ -549,6 +580,11 @@ class ContextChatBot(commands.Bot):
                     "Про себя оцени суть происходящего и напиши ТОЛЬКО саму финальную реплику в чат (без пояснений и тегов):"
                 )
             try:
+                _shared_rp = _sync_read_write(lambda d: list(d.get("recent_posts", [])))
+                GROUP_STATE['recent_posts'] = _shared_rp
+                if _sync_read_write(lambda d: d.get("generating_until", 0.0) > time.time()):
+                    continue
+                _sync_read_write(lambda d: d.update({"generating_until": time.time() + 25.0}))
                 reply = await asyncio.to_thread(
                     call_groq_with_fallback,
                     [{"role": "system", "content": self.build_system_prompt()}, {"role": "user", "content": prompt}],
@@ -642,7 +678,7 @@ async def main():
             _s_idx = os.environ.get("BOT_SINGLE_INDEX")
             if _s_idx is not None and _s_idx.isdigit() and int(_s_idx) < len(accounts):
                 accounts = [accounts[int(_s_idx)]]
-            GROUP_STATE["bot_nicks"] = {a["nick"].lower() for a in accounts}
+            ALL_BOT_NICKS = {a["nick"].lower() for a in accounts}
 
             # Убираем ботов, которые получили бан в текущей сессии
             for nick in list(active_bots.keys()):

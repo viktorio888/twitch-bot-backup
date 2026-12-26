@@ -66,31 +66,27 @@ from config import (
 import services as srv_mod
 from services import load_accounts, load_bot_style, save_bot_style, refresh_account_token
 import aiohttp as _aiohttp_orig
+import socket as _socket
+from urllib.parse import urlparse as _urlparse
 from aiohttp_socks import ProxyConnector as _ProxyConnector
-from proxy_manager import get_proxy_for_account, mark_proxy_bad, refresh_working_proxies
 
-import urllib.request as _ur
 _BOT_IDX = int(os.environ.get("BOT_SINGLE_INDEX", "0"))
 
-def _pick_alive_proxy(start_idx: int) -> str | None:
-    for offset in range(10):
-        cand = get_proxy_for_account(start_idx + offset)
-        if not cand:
-            return None
-        try:
-            import socket
-            hp = cand.split("://", 1)[-1].split(":")
-            with socket.create_connection((hp[0], int(hp[1])), timeout=2.0):
+def _pick_alive_proxy(idx: int) -> str | None:
+    try:
+        accs = json.load(open("/root/twitch-chatter/accounts.json", encoding="utf-8"))
+        if 0 <= idx < len(accs) and accs[idx].get("proxy"):
+            cand = accs[idx]["proxy"]
+            u = _urlparse(cand)
+            with _socket.create_connection((u.hostname, int(u.port)), timeout=3.0):
                 return cand
-        except Exception:
-            mark_proxy_bad(cand)
+    except Exception:
+        pass
     return None
 
 _ACTIVE_PROXY = _pick_alive_proxy(_BOT_IDX)
 if _ACTIVE_PROXY:
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] [Proxy #{_BOT_IDX+1}] Назначен SOCKS5: {_ACTIVE_PROXY}", flush=True)
-else:
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] [Proxy #{_BOT_IDX+1}] Живых SOCKS5 нет — работаю напрямую с IP сервера", flush=True)
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] [Proxy #{_BOT_IDX+1}] Назначен SOCKS5: {_ACTIVE_PROXY.split('@')[-1]}", flush=True)
 
 _OrigClientSession = _aiohttp_orig.ClientSession
 def _proxied_session_factory(*args, **kwargs):
@@ -204,7 +200,7 @@ class ContextChatBot(commands.Bot):
             human_reason = translate_notice(msg_id)
             self.last_notice_ts = datetime.now().timestamp()
             self.last_notice_reason = human_reason
-            print(f"[{now_str()}] [Отказ Twitch {self.nick}]: {human_reason}", flush=True)
+            print(f"[{now_str()}] [Отказ Twitch]: {human_reason}", flush=True)
             if msg_id == "msg_verified_only":
                 self.timeout_until = datetime.now().timestamp() + 3600
 
@@ -306,7 +302,7 @@ class ContextChatBot(commands.Bot):
 
         bot_nick = (self.nick or "doni_love_bayanist").lower()
         clean_no_nick = re.sub(r"@\w+", "", text).strip()
-        if bot_nick in text.lower() and len(clean_no_nick) >= 3 and (now_ts - self.last_mention_reply >= 20):
+        if author not in ALL_BOT_NICKS and bot_nick in text.lower() and len(clean_no_nick) >= 3 and (now_ts - self.last_mention_reply >= 35):
             self.last_mention_reply = now_ts
             self.loop.create_task(self.reply_to_mention(message.author.name, text))
 
@@ -315,7 +311,7 @@ class ContextChatBot(commands.Bot):
 
     def pick_anchor_and_rhythm(self, fresh_msgs: list[str]) -> tuple[str, str]:
         # 1. Выбираем живую "якорную" реплику зрителя (приоритет вопросам и эмоциональным фразам)
-        candidates = [m for m in fresh_msgs[-5:] if ":" in m]
+        candidates = [m for m in fresh_msgs[-5:] if ":" in m and m.split(":", 1)[0].strip().lower() not in ALL_BOT_NICKS]
         anchor = candidates[-1] if candidates else ""
         scored = []
         for m in candidates:
@@ -378,7 +374,7 @@ class ContextChatBot(commands.Bot):
                 auts = [m.split(":", 1)[0].strip().lower() for m in self.lore_buffer if ":" in m]
                 if auts:
                     tv = Counter(auts).most_common(1)[0][0]
-                    if tv not in GROUP_STATE["bot_nicks"]:
+                    if tv not in ALL_BOT_NICKS:
                         vl = [m for m in self.lore_buffer if m.lower().startswith(tv + ":")][-4:]
                         if vl:
                             nr = await asyncio.to_thread(call_groq_with_fallback, [{"role": "user", "content": f"В 3-5 словах опиши манеру или интерес зрителя {tv} по этим сообщениям:\n" + "\n".join(vl)}], 0.3, 0.0, 45)
@@ -439,7 +435,7 @@ class ContextChatBot(commands.Bot):
 
     async def reply_to_mention(self, user: str, text: str):
         # Пауза на то, чтобы заметить и прочитать сообщение в чате
-        await asyncio.sleep(random.uniform(5.0, 9.0))
+        await asyncio.sleep(random.uniform(8.0, 14.0))
         channel = self.get_channel(TARGET_CHANNEL)
         if not channel or not self.is_live or self.is_banned:
             return
@@ -454,7 +450,7 @@ class ContextChatBot(commands.Bot):
             )
             if clean:
                 # Эмуляция скорости печати (~8-12 символов в секунду)
-                typing_delay = min(15.0, max(4.5, len(clean) * random.uniform(0.14, 0.22)))
+                typing_delay = min(24.0, max(7.0, len(clean) * random.uniform(0.24, 0.36)))
                 await asyncio.sleep(typing_delay)
                 if not self.is_live or self.is_banned:
                     return
@@ -480,7 +476,6 @@ class ContextChatBot(commands.Bot):
             print(f"\033[90m[{now_str()}]\033[0m \033[1;91mБот ({self.nick}) Error (ответ на упоминание): {e}\033[0m", flush=True)
 
     def get_chat_speed_and_delay(self) -> tuple[int, int]:
-        return 10, random.randint(15, 25)  # FAST_TEST_MODE
         now_ts = datetime.now().timestamp()
         msgs_last_min = sum(1 for ts, _ in self.chat_history if now_ts - ts <= 60)
         if msgs_last_min >= 15:
@@ -534,7 +529,7 @@ class ContextChatBot(commands.Bot):
                 continue
 
             fresh_msgs = self.get_fresh_context()
-            if self.new_messages_count < 1 or len(fresh_msgs) < MIN_NEW_MSGS:
+            if self.new_messages_count < MIN_NEW_MSGS or len(fresh_msgs) < MIN_NEW_MSGS:
                 if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
                     self.last_debug_pulse = now_ts
                     sn = (self.nick or self.acc["nick"])[:10]; m_short = srv_mod.ACTIVE_MODEL.split("/")[-1]
@@ -547,12 +542,12 @@ class ContextChatBot(commands.Bot):
                 if now_ts - d.get("last_post_ts", 0.0) < d.get("min_gap", 45):
                     return False
                 d["last_post_ts"] = now_ts
-                d["min_gap"] = 20
+                d["min_gap"] = random.randint(45, 75)
                 return True
             if not _sync_read_write(_try_book):
                 continue
             GROUP_STATE['last_post_ts'] = now_ts
-            GROUP_STATE['min_gap'] = 20
+            GROUP_STATE['min_gap'] = random.randint(45, 75)
             channel = self.get_channel(TARGET_CHANNEL)
             if not channel:
                 continue
@@ -566,7 +561,7 @@ class ContextChatBot(commands.Bot):
             for line in slice_msgs[-5:]:
                 if ": " in line:
                     author_name = line.split(": ", 1)[0].strip()
-                    if author_name.lower() != bot_nick_low and author_name.lower() not in GROUP_STATE['bot_nicks'] and author_name not in recent_authors:
+                    if author_name.lower() != bot_nick_low and author_name.lower() not in ALL_BOT_NICKS and author_name not in recent_authors:
                         recent_authors.append(author_name)
 
             if recent_authors and random.random() < 0.30:
@@ -585,6 +580,11 @@ class ContextChatBot(commands.Bot):
                     "Про себя оцени суть происходящего и напиши ТОЛЬКО саму финальную реплику в чат (без пояснений и тегов):"
                 )
             try:
+                _shared_rp = _sync_read_write(lambda d: list(d.get("recent_posts", [])))
+                GROUP_STATE['recent_posts'] = _shared_rp
+                if _sync_read_write(lambda d: d.get("generating_until", 0.0) > time.time()):
+                    continue
+                _sync_read_write(lambda d: d.update({"generating_until": time.time() + 25.0}))
                 reply = await asyncio.to_thread(
                     call_groq_with_fallback,
                     [{"role": "system", "content": self.build_system_prompt()}, {"role": "user", "content": prompt}],
@@ -646,24 +646,13 @@ def _ignore_ws_cancel(loop, context):
     loop.default_exception_handler(context)
 
 async def main():
-    global _ACTIVE_PROXY
     asyncio.get_running_loop().set_exception_handler(_ignore_ws_cancel)
     active_bots = {}  # nick -> (bot_instance, asyncio_task)
     GROUP_STATE['active_map'] = active_bots
     banned_nicks = {}  # (channel, nick) -> True
 
-    while True:
-        try:
-            async with aiohttp.ClientSession() as session:
-                app_token = await get_app_access_token(session)
-                break
-        except Exception as _pe:
-            if _ACTIVE_PROXY:
-                mark_proxy_bad(_ACTIVE_PROXY)
-                _ACTIVE_PROXY = _pick_alive_proxy(_BOT_IDX + 1)
-                print(f"[{now_str()}] [Proxy #{_BOT_IDX+1}] Отвал прокси при старте, новый SOCKS5: {_ACTIVE_PROXY}", flush=True)
-            await asyncio.sleep(2)
     async with aiohttp.ClientSession() as session:
+        app_token = await get_app_access_token(session)
         while True:
             try:
                 _accs_tmp = load_accounts(); _idx_tmp = int(os.environ.get("BOT_SINGLE_INDEX", "0")); my_chk_n = _accs_tmp[_idx_tmp]["nick"].lower() if _idx_tmp < len(_accs_tmp) else ""
@@ -683,18 +672,13 @@ async def main():
                 live, category, title = await get_stream_info(session, app_token, TARGET_CHANNEL)
             except Exception as e:
                 print(f"[{now_str()}] [Ошибка проверки статуса]: {e}", flush=True)
-            if _ACTIVE_PROXY:
-                mark_proxy_bad(_ACTIVE_PROXY)
-                await refresh_working_proxies(force=False)
-                _ACTIVE_PROXY = _pick_alive_proxy(_BOT_IDX + 1)
-                print(f"[{now_str()}] [Proxy #{_BOT_IDX+1}] Переключился на резервный SOCKS5: {_ACTIVE_PROXY}", flush=True)
                 live, category, title = False, "", ""
 
             accounts = load_accounts()
             _s_idx = os.environ.get("BOT_SINGLE_INDEX")
             if _s_idx is not None and _s_idx.isdigit() and int(_s_idx) < len(accounts):
                 accounts = [accounts[int(_s_idx)]]
-            GROUP_STATE["bot_nicks"] = {a["nick"].lower() for a in accounts}
+            ALL_BOT_NICKS = {a["nick"].lower() for a in accounts}
 
             # Убираем ботов, которые получили бан в текущей сессии
             for nick in list(active_bots.keys()):
