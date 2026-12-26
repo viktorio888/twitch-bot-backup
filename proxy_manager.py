@@ -22,7 +22,8 @@ async def _test_single_proxy(proxy_url: str, sem: asyncio.Semaphore) -> tuple[fl
             val_url = "https://" + "id." + "twitch.tv/oauth2/validate"
             async with aiohttp.ClientSession(connector=connector, timeout=timeout) as session:
                 async with session.get(val_url) as resp:
-                    if resp.status in (200, 401):
+                    txt = await resp.text()
+                    if resp.status == 401 and "Invalid OAuth token" in txt:
                         rtt = round(time.monotonic() - t0, 3)
                         return (rtt, proxy_url)
         except Exception:
@@ -51,7 +52,7 @@ async def refresh_working_proxies(force: bool = False) -> list[str]:
     candidates = []
     for item in raw_list:
         proto = item.get("protocol", "")
-        if proto not in ("socks5", "socks4", "http"):
+        if proto != "socks5":
             continue
         if item.get("username") or item.get("password"):
             continue
