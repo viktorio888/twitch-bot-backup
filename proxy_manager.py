@@ -2,16 +2,35 @@ import asyncio
 import fcntl
 import json
 import os
+import random
+import re
 import time
 import aiohttp
 from aiohttp_socks import ProxyConnector
 
-PROXY_FEED_URL = "".join(["https:/", "/raw.githubusercontent", ".com/monosans/proxy-list/main/proxies_pretty.json"])
+_GH = "https:/" + "/raw.githubusercontent" + ".com"
+PROXY_SOURCES = [
+    f"{_GH}/TheSpeedX/PROXY-List/master/socks5.txt",
+    f"{_GH}/hookzof/socks5_list/master/proxy.txt",
+    f"{_GH}/vakhov/fresh-proxy-list/master/socks5.txt",
+    f"{_GH}/monosans/proxy-list/main/proxies/socks5.txt",
+]
+
 CACHE_FILE = "/tmp/twitch_working_socks5.json"
-ALLOWED_COUNTRIES = {
-    "US", "CA", "DE", "NL", "GB", "FR", "FI", "SE", "PL", "CZ", "AT", "CH",
-    "ES", "IT", "NO", "DK", "BE", "IE", "LV", "LT", "EE", "RO", "BG", "HU", "PT", "LU", "RU", "RS", "UA"
-}
+ACCOUNTS_FILE = "/root/twitch-chatter/accounts.json"
+RX_IP_PORT = re.compile(r"(?:socks5://)?(\d{1,3}(?:\.\d{1,3}){3}:\d{2,5})")
+
+async def _fetch_source(session: aiohttp.ClientSession, url: str) -> list[str]:
+    found = []
+    try:
+        async with session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as r:
+            if r.status == 200:
+                txt = await r.text()
+                for m in RX_IP_PORT.findall(txt):
+                    found.append(f"socks5://{m}")
+    except Exception:
+        pass
+    return found
 
 async def _test_single_proxy(proxy_url: str, sem: asyncio.Semaphore) -> tuple[float, str] | None:
     async with sem:
@@ -19,7 +38,7 @@ async def _test_single_proxy(proxy_url: str, sem: asyncio.Semaphore) -> tuple[fl
         try:
             connector = ProxyConnector.from_url(proxy_url, rdns=True)
             timeout = aiohttp.ClientTimeout(total=4.0, connect=2.5)
-            val_url = "https://" + "id." + "twitch.tv/oauth2/validate"
+            val_url = "https:/" + "/id." + "twitch.tv/oauth2/validate"
             async with aiohttp.ClientSession(connector=connector, timeout=timeout) as session:
                 async with session.get(val_url) as resp:
                     txt = await resp.text()
@@ -40,36 +59,15 @@ async def refresh_working_proxies(force: bool = False) -> list[str]:
         except Exception:
             pass
 
-    raw_list = []
-    try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as s:
-            async with s.get(PROXY_FEED_URL) as r:
-                if r.status == 200:
-                    raw_list = await r.json(content_type=None)
-    except Exception as e:
-        print(f"[Proxy] Не удалось скачать лист monosans: {e}", flush=True)
+    async with aiohttp.ClientSession() as s:
+        lists = await asyncio.gather(*[_fetch_source(s, u) for u in PROXY_SOURCES])
 
-    candidates = []
-    for item in raw_list:
-        proto = item.get("protocol", "")
-        if proto != "socks5":
-            continue
-        if item.get("username") or item.get("password"):
-            continue
-        if float(item.get("timeout", 99)) > 2.5:
-            continue
-        cc = ((item.get("geolocation") or {}).get("country") or {}).get("iso_code", "")
-        if cc not in ALLOWED_COUNTRIES:
-            continue
-        host, port = item.get("host"), item.get("port")
-        if host and port:
-            candidates.append(f"{proto}://{host}:{port}")
+    unique_candidates = list({p for sub in lists for p in sub})
+    random.shuffle(unique_candidates)
+    # Проверяем до 400 случайных свежих кандидатов из всех 4 источников за ~6-8 секунд
+    candidates = unique_candidates[:400]
 
-    # Приоритет отдаём socks5, затем socks4 и http
-    candidates.sort(key=lambda u: 0 if u.startswith("socks5://") else (1 if u.startswith("socks4://") else 2))
-    candidates = candidates[:200]
-
-    sem = asyncio.Semaphore(60)
+    sem = asyncio.Semaphore(100)
     results = await asyncio.gather(*[_test_single_proxy(u, sem) for u in candidates])
     alive = sorted([r for r in results if r is not None], key=lambda x: x[0])
     top_proxies = [u for _, u in alive[:30]]
@@ -80,11 +78,17 @@ async def refresh_working_proxies(force: bool = False) -> list[str]:
             f.seek(0); f.truncate()
             json.dump({"updated_at": now, "proxies": top_proxies}, f, indent=2)
             fcntl.flock(f, fcntl.LOCK_UN)
-        print(f"[Proxy] Найдено {len(top_proxies)} живых быстрых прокси (monosans). Лучший пинг: {alive[0][0]}с", flush=True)
+        print(f"[Proxy] Из {len(unique_candidates)} узлов (4 листа) найдено {len(top_proxies)} чистых SOCKS5 для Twitch. Лучший пинг: {alive[0][0]}с", flush=True)
+    else:
+        print(f"[Proxy] Проверено {len(candidates)} из {len(unique_candidates)} узлов — живых под Twitch сейчас 0", flush=True)
     return top_proxies
 
 def get_proxy_for_account(acc_index: int) -> str | None:
     try:
+        if os.path.exists(ACCOUNTS_FILE):
+            accs = json.load(open(ACCOUNTS_FILE, encoding="utf-8"))
+            if 0 <= acc_index < len(accs) and accs[acc_index].get("proxy"):
+                return accs[acc_index]["proxy"]
         if os.path.exists(CACHE_FILE):
             data = json.load(open(CACHE_FILE, encoding="utf-8"))
             plist = data.get("proxies", [])
@@ -112,4 +116,4 @@ def mark_proxy_bad(bad_proxy: str):
 
 if __name__ == "__main__":
     res = asyncio.run(refresh_working_proxies(force=True))
-    print("Топ-5 живых прокси:", res[:5])
+    print("Топ-5 проверенных SOCKS5:", res[:5])
