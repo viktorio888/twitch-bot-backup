@@ -619,7 +619,7 @@ async def main():
         app_token = await get_app_access_token(session)
         while True:
             try:
-                my_chk_n = accounts[0]["nick"].lower() if accounts else ""
+                _accs_tmp = load_accounts(); _idx_tmp = int(os.environ.get("BOT_SINGLE_INDEX", "0")); my_chk_n = _accs_tmp[_idx_tmp]["nick"].lower() if _idx_tmp < len(_accs_tmp) else ""
                 if _check_proc_leader(my_chk_n, bool(banned_nicks)):
                     live, category, title = await get_stream_info(session, app_token, TARGET_CHANNEL)
                     _sync_read_write(lambda d: d.update({"is_live": live, "category": category, "title": title, "live_ts": time.time()}))
