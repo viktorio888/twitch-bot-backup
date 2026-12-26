@@ -690,6 +690,15 @@ async def main():
                 if _check_proc_leader(my_acc_n, bool(banned_nicks)):
                     pass
             else:
+                _accs_o = load_accounts(); _idx_o = int(os.environ.get("BOT_SINGLE_INDEX", "0"))
+                _my_o = _accs_o[_idx_o]["nick"].lower() if _idx_o < len(_accs_o) else ""
+                if _check_proc_leader(_my_o, bool(banned_nicks)):
+                    def _once_off(d):
+                        prev = d.get("was_offline", False)
+                        d["was_offline"] = True
+                        return not prev
+                    if _sync_read_write(_once_off):
+                        print(f"\033[90m[{now_str()}]\033[0m [Монитор] #{TARGET_CHANNEL} ОФФЛАЙН. Тихое ожидание эфира (проверка каждые {OFFLINE_CHECK}с)...", flush=True)
                 if active_bots:
                     print(f"[{now_str()}] [Монитор] #{TARGET_CHANNEL} ОФФЛАЙН. Отключаю всех ботов ({len(active_bots)})...", flush=True)
                     for nick, (b_obj, b_task) in list(active_bots.items()):
