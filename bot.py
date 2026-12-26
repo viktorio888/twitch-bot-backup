@@ -156,7 +156,7 @@ class ContextChatBot(commands.Bot):
         m = RX_MSG_ID.search(data)
         msg_id = m.group(1) if m else "unknown"
         if msg_id == "msg_banned":
-            print(f"[{now_str()}] [БАН] Аккаунт забанен на #{TARGET_CHANNEL}! Останавливаюсь.", flush=True)
+            print(f"[{now_str()}] [БАН] {self.nick} забанен на #{TARGET_CHANNEL}! Останавливаюсь.", flush=True)
             self.is_banned = True
             if self.is_leader:
                 GROUP_STATE['leader_nick'] = ''
