@@ -75,13 +75,12 @@ if _ACTIVE_PROXY:
     print(f"[{datetime.now().strftime('%H:%M:%S')}] [Proxy #{_BOT_IDX+1}] Назначен SOCKS5: {_ACTIVE_PROXY}", flush=True)
 
 _OrigClientSession = _aiohttp_orig.ClientSession
-class _ProxiedClientSession(_OrigClientSession):
-    def __init__(self, *args, **kwargs):
-        if _ACTIVE_PROXY and "connector" not in kwargs:
-            kwargs["connector"] = _ProxyConnector.from_url(_ACTIVE_PROXY, rdns=True)
-        super().__init__(*args, **kwargs)
+def _proxied_session_factory(*args, **kwargs):
+    if _ACTIVE_PROXY and "connector" not in kwargs:
+        kwargs["connector"] = _ProxyConnector.from_url(_ACTIVE_PROXY, rdns=True)
+    return _OrigClientSession(*args, **kwargs)
 
-_aiohttp_orig.ClientSession = _ProxiedClientSession
+_aiohttp_orig.ClientSession = _proxied_session_factory
 
 from services import (
     now_str, load_memory, save_memory, check_initial_groq_model,
