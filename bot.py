@@ -69,10 +69,28 @@ import aiohttp as _aiohttp_orig
 from aiohttp_socks import ProxyConnector as _ProxyConnector
 from proxy_manager import get_proxy_for_account, mark_proxy_bad, refresh_working_proxies
 
+import urllib.request as _ur
 _BOT_IDX = int(os.environ.get("BOT_SINGLE_INDEX", "0"))
-_ACTIVE_PROXY = get_proxy_for_account(_BOT_IDX)
+
+def _pick_alive_proxy(start_idx: int) -> str | None:
+    for offset in range(10):
+        cand = get_proxy_for_account(start_idx + offset)
+        if not cand:
+            return None
+        try:
+            import socket
+            hp = cand.replace("socks5://", "").split(":")
+            with socket.create_connection((hp[0], int(hp[1])), timeout=2.0):
+                return cand
+        except Exception:
+            mark_proxy_bad(cand)
+    return None
+
+_ACTIVE_PROXY = _pick_alive_proxy(_BOT_IDX)
 if _ACTIVE_PROXY:
     print(f"[{datetime.now().strftime('%H:%M:%S')}] [Proxy #{_BOT_IDX+1}] Назначен SOCKS5: {_ACTIVE_PROXY}", flush=True)
+else:
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] [Proxy #{_BOT_IDX+1}] Живых SOCKS5 нет — работаю напрямую с IP сервера", flush=True)
 
 _OrigClientSession = _aiohttp_orig.ClientSession
 def _proxied_session_factory(*args, **kwargs):
@@ -628,13 +646,24 @@ def _ignore_ws_cancel(loop, context):
     loop.default_exception_handler(context)
 
 async def main():
+    global _ACTIVE_PROXY
     asyncio.get_running_loop().set_exception_handler(_ignore_ws_cancel)
     active_bots = {}  # nick -> (bot_instance, asyncio_task)
     GROUP_STATE['active_map'] = active_bots
     banned_nicks = {}  # (channel, nick) -> True
 
+    while True:
+        try:
+            async with aiohttp.ClientSession() as session:
+                app_token = await get_app_access_token(session)
+                break
+        except Exception as _pe:
+            if _ACTIVE_PROXY:
+                mark_proxy_bad(_ACTIVE_PROXY)
+                _ACTIVE_PROXY = _pick_alive_proxy(_BOT_IDX + 1)
+                print(f"[{now_str()}] [Proxy #{_BOT_IDX+1}] Отвал прокси при старте, новый SOCKS5: {_ACTIVE_PROXY}", flush=True)
+            await asyncio.sleep(2)
     async with aiohttp.ClientSession() as session:
-        app_token = await get_app_access_token(session)
         while True:
             try:
                 _accs_tmp = load_accounts(); _idx_tmp = int(os.environ.get("BOT_SINGLE_INDEX", "0")); my_chk_n = _accs_tmp[_idx_tmp]["nick"].lower() if _idx_tmp < len(_accs_tmp) else ""
@@ -654,11 +683,10 @@ async def main():
                 live, category, title = await get_stream_info(session, app_token, TARGET_CHANNEL)
             except Exception as e:
                 print(f"[{now_str()}] [Ошибка проверки статуса]: {e}", flush=True)
-            global _ACTIVE_PROXY
             if _ACTIVE_PROXY:
                 mark_proxy_bad(_ACTIVE_PROXY)
                 await refresh_working_proxies(force=False)
-                _ACTIVE_PROXY = get_proxy_for_account(_BOT_IDX)
+                _ACTIVE_PROXY = _pick_alive_proxy(_BOT_IDX + 1)
                 print(f"[{now_str()}] [Proxy #{_BOT_IDX+1}] Переключился на резервный SOCKS5: {_ACTIVE_PROXY}", flush=True)
                 live, category, title = False, "", ""
 
