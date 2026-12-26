@@ -701,7 +701,6 @@ async def main():
                         b_task.cancel()
                     active_bots.clear()
                 next_check = (datetime.now() + timedelta(seconds=OFFLINE_CHECK)).strftime("%H:%M:%S")
-                print(f"[{now_str()}] [Монитор] Статус {TARGET_CHANNEL}: ОФФЛАЙН. Проверка в {next_check}.", flush=True)
 
             my_n = accounts[0]["nick"] if accounts else ""
             is_act = bool(live and active_bots and not banned_nicks)
