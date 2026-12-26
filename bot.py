@@ -79,7 +79,7 @@ def _pick_alive_proxy(start_idx: int) -> str | None:
             return None
         try:
             import socket
-            hp = cand.replace("socks5://", "").split(":")
+            hp = cand.split("://", 1)[-1].split(":")
             with socket.create_connection((hp[0], int(hp[1])), timeout=2.0):
                 return cand
         except Exception:
