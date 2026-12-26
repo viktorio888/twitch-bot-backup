@@ -1,3 +1,6 @@
+import asyncio
+from proxy_manager import refresh_working_proxies
+asyncio.run(refresh_working_proxies(force=True))
 import json, os, subprocess, sys, time
 
 BASE = "/root/twitch-chatter"

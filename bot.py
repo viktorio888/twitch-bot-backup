@@ -65,6 +65,24 @@ from config import (
 )
 import services as srv_mod
 from services import load_accounts, load_bot_style, save_bot_style, refresh_account_token
+import aiohttp as _aiohttp_orig
+from aiohttp_socks import ProxyConnector as _ProxyConnector
+from proxy_manager import get_proxy_for_account, mark_proxy_bad, refresh_working_proxies
+
+_BOT_IDX = int(os.environ.get("BOT_SINGLE_INDEX", "0"))
+_ACTIVE_PROXY = get_proxy_for_account(_BOT_IDX)
+if _ACTIVE_PROXY:
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] [Proxy #{_BOT_IDX+1}] Назначен SOCKS5: {_ACTIVE_PROXY}", flush=True)
+
+_OrigClientSession = _aiohttp_orig.ClientSession
+class _ProxiedClientSession(_OrigClientSession):
+    def __init__(self, *args, **kwargs):
+        if _ACTIVE_PROXY and "connector" not in kwargs:
+            kwargs["connector"] = _ProxyConnector.from_url(_ACTIVE_PROXY, rdns=True)
+        super().__init__(*args, **kwargs)
+
+_aiohttp_orig.ClientSession = _ProxiedClientSession
+
 from services import (
     now_str, load_memory, save_memory, check_initial_groq_model,
     call_groq_with_fallback, ensure_valid_chat_token,
@@ -637,6 +655,12 @@ async def main():
                 live, category, title = await get_stream_info(session, app_token, TARGET_CHANNEL)
             except Exception as e:
                 print(f"[{now_str()}] [Ошибка проверки статуса]: {e}", flush=True)
+            global _ACTIVE_PROXY
+            if _ACTIVE_PROXY:
+                mark_proxy_bad(_ACTIVE_PROXY)
+                await refresh_working_proxies(force=False)
+                _ACTIVE_PROXY = get_proxy_for_account(_BOT_IDX)
+                print(f"[{now_str()}] [Proxy #{_BOT_IDX+1}] Переключился на резервный SOCKS5: {_ACTIVE_PROXY}", flush=True)
                 live, category, title = False, "", ""
 
             accounts = load_accounts()
