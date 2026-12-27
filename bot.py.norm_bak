@@ -86,7 +86,7 @@ def _pick_alive_proxy(idx: int) -> str | None:
 
 _ACTIVE_PROXY = _pick_alive_proxy(_BOT_IDX)
 if _ACTIVE_PROXY:
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] [Proxy #{_BOT_IDX+1}] Назначен SOCKS5: {_ACTIVE_PROXY.split('@')[-1]}", flush=True)
+    print(f"[{datetime.now().strftime('%H:%M:%S')}] [Proxy #{_BOT_IDX+1} | {load_accounts()[_BOT_IDX]["nick"]}] ({load_accounts()[_BOT_IDX]["nick"]}) Назначен SOCKS5: {_ACTIVE_PROXY.split('@')[-1]}", flush=True)
 
 _OrigClientSession = _aiohttp_orig.ClientSession
 def _proxied_session_factory(*args, **kwargs):
@@ -307,7 +307,9 @@ class ContextChatBot(commands.Bot):
             self.loop.create_task(self.reply_to_mention(message.author.name, text))
 
         if self.is_leader and author not in {a["nick"].lower() for a in load_accounts()}:
-            print(f"\033[90m[{now_str()}]\033[0m {color_nick(message.author.name)}: {text}", flush=True)
+            _sig = f"{author}:{text}"
+            if _sync_read_write(lambda d: False if d.get("last_chat_sig") == _sig and time.time() - d.get("last_chat_ts", 0) < 3.0 else (d.update({"last_chat_sig": _sig, "last_chat_ts": time.time()}) or True)):
+                print(f"\033[90m[{now_str()}]\033[0m {color_nick(message.author.name)}: {text}", flush=True)
 
     def pick_anchor_and_rhythm(self, fresh_msgs: list[str]) -> tuple[str, str]:
         # 1. Выбираем живую "якорную" реплику зрителя (приоритет вопросам и эмоциональным фразам)
@@ -502,7 +504,6 @@ class ContextChatBot(commands.Bot):
                     self.last_debug_pulse = now_ts
                     if now_ts < eff_api_pause:
                         rem = int(eff_api_pause - now_ts)
-                        print(f"\033[90m[{now_str()}]    [Дебаг] КД {rem}с — пауза по лимитам Groq\033[0m", flush=True)
                     else:
                         rem = int(self.timeout_until - now_ts)
                         print(f"\033[90m[{now_str()}]    [Дебаг] КД {rem}с — временный мут\033[0m", flush=True)
