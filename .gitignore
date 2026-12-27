@@ -5,3 +5,8 @@ secrets.json
 tokens.json
 
 accounts.json
+*.lock
+*.bak*
+*.norm_bak
+*.prefast.*
+*.before_unfast.*
