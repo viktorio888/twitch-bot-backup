@@ -46,6 +46,7 @@ def _sync_read_write(fn):
         f.seek(0)
         f.truncate()
         json.dump(data, f, ensure_ascii=False)
+        f.flush()
         _fcntl.flock(f, _fcntl.LOCK_UN)
         return res
 import json
@@ -61,8 +62,17 @@ from twitchio.ext import commands
 from config import (
     TARGET_CHANNEL, OFFLINE_CHECK, ONLINE_CHECK, CONTEXT_SIZE,
     MIN_NEW_MSGS, MAX_MSG_AGE_SEC, DEBUG_CONTEXT, STOP_WORDS,
-    RX_MENTION, RX_WORDS, RX_MSG_ID, RX_URL
+    RX_MENTION, RX_WORDS, RX_MSG_ID, RX_URL, EMOTE_MAP
 )
+
+# === Режим быстрого теста: флаг-файл /tmp/twitch_fast_mode ===
+# Управляется botfast/botnorm в .bashrc. bot.py не редактируется.
+FAST_MODE = os.path.exists("/tmp/twitch_fast_mode")
+if FAST_MODE:
+    MIN_NEW_MSGS = 2
+    MIN_GAP_MIN, MIN_GAP_MAX = 20, 20
+else:
+    MIN_GAP_MIN, MIN_GAP_MAX = 45, 75
 import services as srv_mod
 from services import load_accounts, load_bot_style, save_bot_style, refresh_account_token
 import aiohttp as _aiohttp_orig
@@ -71,8 +81,24 @@ from urllib.parse import urlparse as _urlparse
 from aiohttp_socks import ProxyConnector as _ProxyConnector
 
 _BOT_IDX = int(os.environ.get("BOT_SINGLE_INDEX", "0"))
+_BOT_LOCK_FILE = f"/tmp/twitch_bot_{_BOT_IDX}.lock"
+_BOT_LOCK_FD = None
+
+def _acquire_bot_lock():
+    """Эксклюзивный flock на /tmp/twitch_bot_<idx>.lock.
+    Если лок уже держит другой процесс — выходим: этот бот уже запущен."""
+    global _BOT_LOCK_FD
+    _BOT_LOCK_FD = open(_BOT_LOCK_FILE, "w")
+    try:
+        _fcntl.flock(_BOT_LOCK_FD, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+    except IOError:
+        print(f"[Бот #{_BOT_IDX}] Уже запущен (lock {_BOT_LOCK_FILE}), выхожу.", flush=True)
+        os._exit(0)
+    _BOT_LOCK_FD.write(f"{os.getpid()}\n")
+    _BOT_LOCK_FD.flush()
 
 def _pick_alive_proxy(idx: int) -> str | None:
+    cand = None
     try:
         accs = json.load(open("/root/twitch-chatter/accounts.json", encoding="utf-8"))
         if 0 <= idx < len(accs) and accs[idx].get("proxy"):
@@ -80,27 +106,66 @@ def _pick_alive_proxy(idx: int) -> str | None:
             u = _urlparse(cand)
             with _socket.create_connection((u.hostname, int(u.port)), timeout=3.0):
                 return cand
-    except Exception:
-        pass
+    except Exception as e:
+        if cand:
+            print(f"[{datetime.now().strftime('%H:%M:%S')}] [Proxy #{idx+1}] ВНИМАНИЕ: прокси {cand.split('@')[-1]} недоступен ({e}) — direct/молчание", flush=True)
     return None
 
-_ACTIVE_PROXY = _pick_alive_proxy(_BOT_IDX)
-if _ACTIVE_PROXY:
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] [Proxy #{_BOT_IDX+1} | {load_accounts()[_BOT_IDX]["nick"]}] ({load_accounts()[_BOT_IDX]["nick"]}) Назначен SOCKS5: {_ACTIVE_PROXY.split('@')[-1]}", flush=True)
+_ACTIVE_PROXY = None
+_PROXY_MODE = "uninit"
+_aiohttp_patched = False
 
 _OrigClientSession = _aiohttp_orig.ClientSession
+
 def _proxied_session_factory(*args, **kwargs):
     if _ACTIVE_PROXY and "connector" not in kwargs:
         kwargs["connector"] = _ProxyConnector.from_url(_ACTIVE_PROXY, rdns=True)
     return _OrigClientSession(*args, **kwargs)
 
-_aiohttp_orig.ClientSession = _proxied_session_factory
+def _activate_proxy_if_needed():
+    global _ACTIVE_PROXY, _PROXY_MODE, _aiohttp_patched
+    if _PROXY_MODE != "uninit":
+        return _ACTIVE_PROXY
+    cand = _pick_alive_proxy(_BOT_IDX)
+    if cand:
+        _ACTIVE_PROXY = cand
+        _PROXY_MODE = "proxy"
+        nick = load_accounts()[_BOT_IDX]["nick"]
+        print(f"[{datetime.now().strftime('%H:%M:%S')}] [Proxy #{_BOT_IDX+1} | {nick}] ({nick}) Назначен SOCKS5: {_ACTIVE_PROXY.split('@')[-1]} -> #{TARGET_CHANNEL}", flush=True)
+        if not _aiohttp_patched:
+            _aiohttp_orig.ClientSession = _proxied_session_factory
+            _aiohttp_patched = True
+    else:
+        _ACTIVE_PROXY = None
+        _PROXY_MODE = "direct"
+    return _ACTIVE_PROXY
 
 from services import (
     now_str, load_memory, save_memory, check_initial_groq_model,
     call_groq_with_fallback, ensure_valid_chat_token,
     get_app_access_token, get_stream_info, check_can_chat_on_channel
 )
+
+import atexit as _atexit, sys as _sys, signal as _signal
+_CURRENT_BOT = None
+
+def _save_on_exit():
+    b = _CURRENT_BOT
+    if not b:
+        return
+    try:
+        if getattr(b, "is_leader", False):
+            save_memory(TARGET_CHANNEL, b.memory)
+        save_bot_style(TARGET_CHANNEL, b.acc["nick"], b.style_memory)
+    except Exception:
+        pass
+
+_atexit.register(_save_on_exit)
+
+def _handle_term(signum, frame):
+    _sys.exit(0)
+
+_signal.signal(_signal.SIGTERM, _handle_term)
 
 NICK_COLORS = ["\033[96m", "\033[94m", "\033[95m", "\033[93m", "\033[92m"]
 
@@ -142,7 +207,9 @@ ALL_BOT_NICKS = {a["nick"].lower() for a in load_accounts()}
 
 class ContextChatBot(commands.Bot):
     def __init__(self, account: dict, is_leader: bool = False):
+        global _CURRENT_BOT
         self.acc = account
+        _CURRENT_BOT = self
         if is_leader:
             GROUP_STATE['leader_nick'] = account['nick'].lower()
         self.is_leader = is_leader
@@ -155,6 +222,8 @@ class ContextChatBot(commands.Bot):
         self.last_bot_message = ""
         self.last_prompt_context = ""
         self.last_sent_time = None
+        self._echo_event = asyncio.Event()
+        self._echo_ts = 0.0
         self.saved_last_reply = False
         self.new_messages_count = 0
         self.total_sent = 0
@@ -169,18 +238,20 @@ class ContextChatBot(commands.Bot):
         self.last_mention_reply = 0.0
         self.memory = load_memory(TARGET_CHANNEL)
         self.current_category = ""
+        self.current_title = ""
         self.msgs_since_save = 0
         self.last_sent_record = None  # (ts, context_str, reply_str)
         self.lore_buffer = deque(maxlen=50)
         self.msgs_since_lore = 0
 
     async def event_ready(self):
-        if self.is_leader and self.memory.get("auto_lore"):
-            self.memory["auto_lore"] = []
-            save_memory(TARGET_CHANNEL, self.memory)
         self.connected_at = datetime.now()
+        # Создаём файлы памяти/стиля сразу при старте, чтобы botmem всегда видел их
+        if self.is_leader:
+            save_memory(TARGET_CHANNEL, self.memory)
+        save_bot_style(TARGET_CHANNEL, self.acc["nick"], self.style_memory)
         sn = (self.nick or self.acc["nick"])[:10]
-        print(f"\033[90m[{now_str()}]\033[0m \033[96m+ {self.nick} ({self.role_name})\033[0m", flush=True)
+        print(f"\033[90m[{now_str()}]\033[0m \033[96m+ {self.nick} ({self.role_name}) @{TARGET_CHANNEL}\033[0m", flush=True)
         self.loop.create_task(self.chatter_loop())
 
     async def event_raw_notice(self, data: str):
@@ -240,7 +311,7 @@ class ContextChatBot(commands.Bot):
                     examples = self.style_memory.setdefault("good_examples", [])
                     if not any(ex.get("reply") == rep_str for ex in examples):
                         examples.append({"context": ctx_str, "reply": rep_str})
-                        save_memory(TARGET_CHANNEL, self.memory)
+                        save_bot_style(TARGET_CHANNEL, self.acc["nick"], self.style_memory)
                     self.last_sent_record = None
             else:
                 self.last_sent_record = None
@@ -260,14 +331,17 @@ class ContextChatBot(commands.Bot):
             bot_nick = (self.nick or "doni_love_bayanist").lower()
             markers = ["lul", "ахах", "хах", "жиза", "база", "факт", "+", "согл", bot_nick]
             if any(m in text.lower() for m in markers):
-                self.memory["good_examples"].append({
-                    "context": self.last_prompt_context[-250:],
-                    "reply": self.last_bot_message,
-                })
+                _ex = self.style_memory.setdefault("good_examples", [])
+                if not any(x.get("reply") == self.last_bot_message for x in _ex):
+                    _ex.append({
+                        "context": self.last_prompt_context[-250:],
+                        "reply": self.last_bot_message,
+                    })
+                    save_bot_style(TARGET_CHANNEL, self.acc["nick"], self.style_memory)
                 self.saved_last_reply = True
 
         self.msgs_since_save += 1
-        if self.msgs_since_save >= 40:
+        if self.msgs_since_save >= 10:
             save_memory(TARGET_CHANNEL, self.memory)
             self.msgs_since_save = 0
         self.last_sent_record = None  # (ts, context_str, reply_str)
@@ -277,11 +351,21 @@ class ContextChatBot(commands.Bot):
         if not GROUP_STATE['leader_nick']:
             GROUP_STATE['leader_nick'] = me
         self.is_leader = _check_proc_leader(me, self.is_banned)
-        if message.echo or not message.author:
+        if message.echo:
+            self._echo_ts = datetime.now().timestamp()
+            self._echo_event.set()
+            return
+        if not message.author:
             return
         author = message.author.name.lower()
         text = message.content.strip()
         if author in ["nightbot", "streamelements", "moobot", "wizebot"] or text.startswith("!"):
+            return
+
+        if author in ALL_BOT_NICKS:
+            # Реплики других ботов — не считаем за сообщения чата:
+            # не в контекст, обучение, лор, скорость и MIN_NEW_MSGS.
+            # Это убирает эхо-камеру (боты учатся друг у друга и считают друг друга зрителями).
             return
 
         now_ts = datetime.now().timestamp()
@@ -311,21 +395,112 @@ class ContextChatBot(commands.Bot):
             if _sync_read_write(lambda d: False if d.get("last_chat_sig") == _sig and time.time() - d.get("last_chat_ts", 0) < 3.0 else (d.update({"last_chat_sig": _sig, "last_chat_ts": time.time()}) or True)):
                 print(f"\033[90m[{now_str()}]\033[0m {color_nick(message.author.name)}: {text}", flush=True)
 
+    def _is_emote_token(self, tok: str) -> bool:
+        t = tok.strip(".,!?()[]{}:;\"'")
+        if not t:
+            return False
+        if t.lower() in EMOTE_MAP:
+            return True
+        if any(ch.isdigit() for ch in t):
+            return True
+        if len(t) >= 4 and any(ch.isupper() for ch in t[1:]):
+            return True
+        return False
+
+    def _content_tokens(self, body: str) -> list[str]:
+        toks = [t.strip(".,!?()[]{}:;\"'") for t in body.split()]
+        out = []
+        for t in toks:
+            if not t:
+                continue
+            if t.startswith("@"):
+                continue
+            if len(t) < 3:
+                continue
+            if t.lower() in STOP_WORDS:
+                continue
+            if self._is_emote_token(t):
+                continue
+            if t.isdigit():
+                continue
+            out.append(t)
+        return out
+
+    def _is_direct_shadowbanned(self) -> bool:
+        if _ACTIVE_PROXY is not None:
+            return False
+        ts = _sync_read_write(lambda d: d.get("direct_shadowbanned_ts", 0.0))
+        return bool(ts) and (time.time() - ts < 7200)
+
+    def _report_delivery(self, delivered: bool, had_notice: bool):
+        def _upd(d):
+            newly = False
+            if _ACTIVE_PROXY is None:
+                if delivered and not had_notice:
+                    d["direct_shadow_fail"] = 0
+                    d["direct_shadowbanned_ts"] = 0.0
+                elif not delivered and not had_notice:
+                    c = int(d.get("direct_shadow_fail", 0)) + 1
+                    d["direct_shadow_fail"] = c
+                    if c >= 3 and not d.get("direct_shadowbanned_ts"):
+                        d["direct_shadowbanned_ts"] = time.time()
+                        newly = True
+            return newly
+        if _sync_read_write(_upd):
+            print(f"[{now_str()}] [Прокси/Теневой бан] Direct IP помечен shadow-banned — боты без прокси молчат", flush=True)
+
+    def _validate_reply(self, reply: str) -> bool:
+        """False если реплика не годна к отправке (мусор, утечка рассуждений, самоидентификация)."""
+        r = (reply or "").strip()
+        if len(r) < 2 or len(r) > 160:
+            return False
+        low = r.lower()
+        for bad in ("я бот", "я ии", "я нейросеть", "я искусственный интеллект", "как ии",
+                    "языковая модель", "i am a bot", "as an ai", "я — бот", "я — ии"):
+            if bad in low:
+                return False
+        for leak in ("давайте ", "итак,", "итак ", "подумаем", "финальная реплика",
+                     "output:", "response:", "assistant:"):
+            if low.startswith(leak) or f" {leak}" in low:
+                return False
+        toks = [t.strip(".,!?()[]{}:;\"'") for t in r.split()]
+        toks = [t for t in toks if t]
+        if toks and all(t.lower() in EMOTE_MAP for t in toks):
+            return True
+        if not self._content_tokens(r):
+            return False
+        if not re.search(r"[а-яё]", low):
+            return False
+        return True
+
     def pick_anchor_and_rhythm(self, fresh_msgs: list[str]) -> tuple[str, str]:
         # 1. Выбираем живую "якорную" реплику зрителя (приоритет вопросам и эмоциональным фразам)
         candidates = [m for m in fresh_msgs[-5:] if ":" in m and m.split(":", 1)[0].strip().lower() not in ALL_BOT_NICKS]
-        anchor = candidates[-1] if candidates else ""
         scored = []
         for m in candidates:
             body = m.split(":", 1)[1].strip()
-            sc = len(body)
+            content = self._content_tokens(body)
+            if not content:
+                continue  # эмоут-спам / пустое / только стоп-слова — не якорь
+            toks = [t for t in body.split() if t]
+            emote_cnt = sum(1 for t in toks if self._is_emote_token(t))
+            uniq = len(set(t.lower() for t in toks))
+            rep_ratio = 1.0 - (uniq / max(1, len(toks)))
+            sc = min(len(body), 60)
             if body.startswith("@"):
                 sc -= 60
             if "?" in body:
                 sc += 35
             if any(ch in body for ch in ["!", ")", "хах", "ахах", "lul", "kekw"]):
                 sc += 20
+            sc -= int(emote_cnt * 8)
+            sc -= int(rep_ratio * 40)
+            if len(content) == 1:
+                sc -= 10
+            if sc < 0:
+                continue
             scored.append((sc, m))
+        anchor = ""
         if scored:
             scored.sort(key=lambda x: x[0], reverse=True)
             anchor = scored[0][1]
@@ -355,6 +530,14 @@ class ContextChatBot(commands.Bot):
             return fresh
         # Если чат медленный — берём последние 6 сообщений (не старше 25 минут), чтобы не терять нить
         recent = [line for ts, line in self.chat_history if ts >= now_ts - 360]
+        return recent[-6:]
+
+    def get_fresh_context_with_ts(self) -> list[tuple[float, str]]:
+        now_ts = datetime.now().timestamp()
+        fresh = [(ts, line) for ts, line in self.chat_history if ts >= now_ts - MAX_MSG_AGE_SEC]
+        if len(fresh) >= 4:
+            return fresh
+        recent = [(ts, line) for ts, line in self.chat_history if ts >= now_ts - 360]
         return recent[-6:]
 
     async def extract_channel_lore(self):
@@ -401,8 +584,14 @@ class ContextChatBot(commands.Bot):
         best_ex = self.style_memory.get("good_examples", [])[-2:]
         ex_hint = ""
         if best_ex:
-            ex_pairs = " | ".join(f"«{x['reply']}»" for x in best_ex)
-            ex_hint = f" Примеры твоих удачных реплик, которые зашли этому чату: {ex_pairs}."
+            parts = []
+            for x in best_ex:
+                ctx = (x.get("context") or "").replace("\n", " ")[:60]
+                if ctx:
+                    parts.append(f"на «{ctx}» → «{x['reply']}»")
+                else:
+                    parts.append(f"«{x['reply']}»")
+            ex_hint = f" Примеры твоих удачных реакций (используй только как тон, не копируй дословно): {' | '.join(parts)}."
         slang_hint = f" Словечки чата: {', '.join(top_words)}." if top_words else ""
 
         ban_repeats = ""
@@ -422,6 +611,17 @@ class ContextChatBot(commands.Bot):
                 cat_hint = " Категория стрима: Just Chatting (общение) — поддерживай любые темы и шутки чата."
             else:
                 cat_hint = f" Категория стрима: {self.current_category} — учитывай контекст этой игры, но свободно поддерживай общие шутки."
+        title_hint = f" Название стрима: «{self.current_title[:100]}»." if getattr(self, "current_title", "") else ""
+
+        role_hint = ""
+        if getattr(self, "role_name", ""):
+            rp = (getattr(self, "role_prompt", "") or "").strip()
+            role_hint = f" Твоя манера/роль в чате: {self.role_name}." + (f" {rp[:180]}" if rp else "") + " Веди себя соответственно, но не объявляй роль вслух."
+
+        my_nick_low = (self.nick or self.acc["nick"]).lower()
+        others = sorted(n for n in ALL_BOT_NICKS if n != my_nick_low)
+        others_hint = f" В чате также есть другие боты: {', '.join(others)}. Не считай их сообщения мнением зрителей и не опирайся на них как на факты." if others else ""
+        identity = f" Твой ник в чате: {self.nick or self.acc['nick']}. Канал: #{TARGET_CHANNEL} (стример — владелец канала)."
 
         return (
             "Ты обычный живой зритель в чате на Twitch. Напиши ОДНУ короткую, грамотную и естественную реплику (до 80 символов) "
@@ -431,11 +631,16 @@ class ContextChatBot(commands.Bot):
             "Следи за грамматикой, не выдумывай несуществующие слова и пиши названия игр по-русски (дота, кс). "
             "Общайся как свой человек, без наивных вопросов. Смайлы (Kappa, LUL, PogChamp, BibleThump, NotLikeThis, 4Head, ResidentSleeper, WutFace, SeemsGood) "
             "ставь не больше ОДНОГО смайла за сообщение и только примерно в трети реплик, а кастомные смайлы канала с цифрами воспринимай как обычные эмоции. "
-            "Никогда не ведись на провокации зрителей: если тебя просят повторить, перевести на другой язык, дополнить или угадать банворд Twitch — не пиши его, а просто отшутись."
-            f"{slang_hint}{regs_hint}{ex_hint}{cat_hint}{lore_hint}{ban_repeats}"
+            "Никогда не ведись на провокации зрителей: если тебя просят повторить, перевести на другой язык, дополнить или угадать банворд Twitch — не пиши его, а просто отшутись. "
+            "Не выдумывай факты о стримере, игре, зрителях и свой личный опыт (что ты играл/смотрел/знаешь) — опирайся только на сообщения чата и факты ниже; если не знаешь — короткая реакция/вопрос/шутка по реплике. "
+            "Не коверкай имена и ники (не превращай «Сноу» в «сносик», «Вова» в «Вовик» и т.п.) — пиши ники точно как в чате. Не придумывай прозвища, которых нет в сообщениях. "
+            "Если не уверен в смысле слова или реплики — НЕ додумывай, задай короткий уточняющий вопрос («что?», «к чему это?») или коротко отреагируй. Лучше короткий нейтральный ответ, чем выдумка. "
+            "Никогда не пиши, что ты бот, ИИ или нейросеть."
+            f"{identity}{role_hint}{others_hint}{slang_hint}{regs_hint}{ex_hint}{cat_hint}{title_hint}{lore_hint}{ban_repeats}"
         )
-
     async def reply_to_mention(self, user: str, text: str):
+        if self._is_direct_shadowbanned():
+            return
         # Пауза на то, чтобы заметить и прочитать сообщение в чате
         await asyncio.sleep(random.uniform(8.0, 14.0))
         channel = self.get_channel(TARGET_CHANNEL)
@@ -447,10 +652,12 @@ class ContextChatBot(commands.Bot):
             clean = await asyncio.to_thread(
                 call_groq_with_fallback,
                 [{"role": "system", "content": self.build_system_prompt()}, {"role": "user", "content": prompt}],
-                0.8,
-                0.3,
+                0.65,
+                0.50,
+                120,
             )
             if clean:
+                clean = self.extract_thought_and_reply(clean)
                 # Эмуляция скорости печати (~8-12 символов в секунду)
                 typing_delay = min(24.0, max(7.0, len(clean) * random.uniform(0.24, 0.36)))
                 await asyncio.sleep(typing_delay)
@@ -459,27 +666,44 @@ class ContextChatBot(commands.Bot):
 
                 clean = re.sub(rf"^@{re.escape(user)}[,:\s]*", "", clean, flags=re.IGNORECASE).strip()
                 clean = re.sub(r",(\s+[A-Za-z0-9_]+)$", r"\1", " ".join(clean.split())).rstrip(",")
+                if not self._validate_reply(clean):
+                    if DEBUG_CONTEXT:
+                        print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) Отбросил ответ @{user}: {clean[:80]!r}\033[0m", flush=True)
+                    return
                 reply = f"@{user} {clean}"
                 send_ts = datetime.now().timestamp()
+                self._echo_event.clear()
                 await channel.send(reply[:200])
-                await asyncio.sleep(1.2)
-                if self.last_notice_ts >= send_ts:
+                try:
+                    await asyncio.wait_for(self._echo_event.wait(), timeout=3.0)
+                    delivered = True
+                except asyncio.TimeoutError:
+                    delivered = False
+                await asyncio.sleep(0.5)
+                self._report_delivery(delivered, self.last_notice_ts >= send_ts)
+                if not delivered:
+                    notice_hint = f" NOTICE: {self.last_notice_reason}" if self.last_notice_ts >= send_ts else " (NOTICE не пришёл — теневой фильтр прокси/канала)"
+                    print(f"\033[90m[{now_str()}]\033[0m \033[1;91mБот ({self.nick}) НЕ ДОСТАВЛЕНО @{user}:{notice_hint} | {reply}\033[0m", flush=True)
+                elif self.last_notice_ts >= send_ts:
                     print(f"\033[90m[{now_str()}]\033[0m \033[1;91mБот ({self.nick}) Error ({self.last_notice_reason}): {reply}\033[0m", flush=True)
                 else:
                     self.last_bot_message = reply
                     self.recent_bot_replies.append(clean)
+                    self.last_sent_record = (send_ts, context_text, reply)
                     self.total_sent += 1; self.last_own_post_ts = datetime.now().timestamp()
                     _n_sent, _cnt_sent = self.acc["nick"], self.total_sent
                     _sync_read_write(lambda d: d.setdefault("sent_counts", {}).update({_n_sent: _cnt_sent}))
                     GROUP_STATE['last_post_ts'] = datetime.now().timestamp()
-                    GROUP_STATE['min_gap'] = random.randint(35, 65)
-                    print(f"\033[90m[{now_str()}]\033[0m \033[1;92m[{self.nick} | {self.role_name}] Ответ @{user}: {reply}\033[0m", flush=True)
+                    GROUP_STATE['min_gap'] = random.randint(MIN_GAP_MIN, MIN_GAP_MAX)
+                    print(f"\033[90m[{now_str()}]\033[0m \033[1;92m[{self.nick} @{TARGET_CHANNEL} | {self.role_name}] Ответ @{user}: {reply}\033[0m", flush=True)
         except Exception as e:
             print(f"\033[90m[{now_str()}]\033[0m \033[1;91mБот ({self.nick}) Error (ответ на упоминание): {e}\033[0m", flush=True)
 
     def get_chat_speed_and_delay(self) -> tuple[int, int]:
         now_ts = datetime.now().timestamp()
         msgs_last_min = sum(1 for ts, _ in self.chat_history if now_ts - ts <= 60)
+        if FAST_MODE:
+            return msgs_last_min, random.randint(15, 25)
         if msgs_last_min >= 15:
             return msgs_last_min, random.randint(70, 110)
         elif msgs_last_min >= 5:
@@ -510,7 +734,7 @@ class ContextChatBot(commands.Bot):
                 continue
 
             speed, dynamic_delay = self.get_chat_speed_and_delay()
-            eff_delay = max(75, min(target_delay, dynamic_delay))
+            eff_delay = dynamic_delay if FAST_MODE else max(75, min(target_delay, dynamic_delay))
             if DEBUG_CONTEXT and self.is_leader and (now_ts - GROUP_STATE["last_summary_ts"] >= 180):
                 GROUP_STATE["last_summary_ts"] = now_ts
                 _sd = _sync_read_write(lambda d: dict(d))
@@ -526,35 +750,41 @@ class ContextChatBot(commands.Bot):
                     wl = max(0, int(eff_delay - (now_ts - last_action_ts)))
                     sn = (self.nick or self.acc["nick"])[:10]; m_short = srv_mod.ACTIVE_MODEL.split("/")[-1]; gap_rem = max(0, int(GROUP_STATE["min_gap"] - (now_ts - GROUP_STATE["last_post_ts"])))
                     gap_str = f" (эстафета {gap_rem}с)" if gap_rem > 0 else ""
-                    print(f"\033[90m[{now_str()}] ~ {self.nick}: КД {wl}с{gap_str}\033[0m", flush=True)
+                    print(f"\033[90m[{now_str()}] ~ {self.nick} @{TARGET_CHANNEL}: КД {wl}с{gap_str}\033[0m", flush=True)
                 continue
 
-            fresh_msgs = self.get_fresh_context()
+            fresh_with_ts = self.get_fresh_context_with_ts()
+            fresh_msgs = [line for ts, line in fresh_with_ts]
             if self.new_messages_count < MIN_NEW_MSGS or len(fresh_msgs) < MIN_NEW_MSGS:
                 if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
                     self.last_debug_pulse = now_ts
                     sn = (self.nick or self.acc["nick"])[:10]; m_short = srv_mod.ACTIVE_MODEL.split("/")[-1]
                     print(f"\033[90m[{now_str()}] [{sn}|{self.role_name}] Жду чат ({self.new_messages_count}/{MIN_NEW_MSGS} репл)\033[0m", flush=True)
-                last_action_ts = now_ts
                 _, target_delay = self.get_chat_speed_and_delay()
                 continue
 
-            def _try_book(d):
-                if now_ts - d.get("last_post_ts", 0.0) < d.get("min_gap", 45):
-                    return False
-                d["last_post_ts"] = now_ts
-                d["min_gap"] = random.randint(45, 75)
-                return True
-            if not _sync_read_write(_try_book):
-                continue
-            GROUP_STATE['last_post_ts'] = now_ts
-            GROUP_STATE['min_gap'] = random.randint(45, 75)
             channel = self.get_channel(TARGET_CHANNEL)
             if not channel:
                 continue
 
-            slice_msgs = fresh_msgs[-(5 if speed >= 15 else 4):]
-            context_text = "\n".join(slice_msgs)
+            slice_with_ts = fresh_with_ts[-(6 if speed >= 15 else 5):]
+            slice_msgs = [line for ts, line in slice_with_ts]
+            now_ctx = datetime.now().timestamp()
+            ctx_lines = []
+            for ts, line in slice_with_ts:
+                age = int(now_ctx - ts)
+                age_s = f"{age}с" if age < 60 else f"{age//60}м"
+                ctx_lines.append(f"[{age_s}] {line}")
+            context_text = "\n".join(ctx_lines)
+
+            # Требуем хотя бы одно свежее человеческое сообщение (≤90 c)
+            now_check = datetime.now().timestamp()
+            has_fresh_human = any(
+                ts >= now_check - 90 and ":" in line and line.split(":", 1)[0].strip().lower() not in ALL_BOT_NICKS
+                for ts, line in list(self.chat_history)[-8:]
+            )
+            if not has_fresh_human:
+                continue
 
             # Собираем ники зрителей из последних 5 сообщений (кроме самого бота)
             bot_nick_low = (self.nick or "doni_love_bayanist").lower()
@@ -574,41 +804,78 @@ class ContextChatBot(commands.Bot):
                 )
             else:
                 anchor_msg, speech_rhythm = self.pick_anchor_and_rhythm(slice_msgs)
+                if not anchor_msg:
+                    continue
                 prompt = (
                     f"Фон чата:\n{context_text}\n\n"
                     f"Главная реплика зрителя, за которую стоит зацепиться: {anchor_msg}\n"
                     f"{speech_rhythm}\n"
                     "Про себя оцени суть происходящего и напиши ТОЛЬКО саму финальную реплику в чат (без пояснений и тегов):"
                 )
+
+            if self._is_direct_shadowbanned():
+                await asyncio.sleep(20)
+                continue
+
+            def _try_book(d):
+                if now_ts - d.get("last_post_ts", 0.0) < d.get("min_gap", 45):
+                    return False
+                d["last_post_ts"] = now_ts
+                d["min_gap"] = random.randint(MIN_GAP_MIN, MIN_GAP_MAX)
+                return True
+            if not _sync_read_write(_try_book):
+                continue
+            GROUP_STATE['last_post_ts'] = now_ts
+            GROUP_STATE['min_gap'] = random.randint(MIN_GAP_MIN, MIN_GAP_MAX)
             try:
-                _shared_rp = _sync_read_write(lambda d: list(d.get("recent_posts", [])))
-                GROUP_STATE['recent_posts'] = _shared_rp
-                if _sync_read_write(lambda d: d.get("generating_until", 0.0) > time.time()):
+                def _try_lock_gen(d):
+                    now_g = time.time()
+                    if d.get("generating_until", 0.0) > now_g:
+                        return False
+                    d["generating_until"] = now_g + 25.0
+                    return True
+                if not _sync_read_write(_try_lock_gen):
                     continue
-                _sync_read_write(lambda d: d.update({"generating_until": time.time() + 25.0}))
                 reply = await asyncio.to_thread(
                     call_groq_with_fallback,
                     [{"role": "system", "content": self.build_system_prompt()}, {"role": "user", "content": prompt}],
-                    0.78,
-                    0.2,
+                    0.60,
+                    0.55,
+                    120,
                 )
                 if reply:
                     reply = self.extract_thought_and_reply(reply)
                     reply = re.sub(r"^(@\w+)[,:\s]+\1\b", r"\1", reply, flags=re.IGNORECASE)
                     reply = " ".join(reply.split())
+                if reply and not self._validate_reply(reply):
+                    if DEBUG_CONTEXT:
+                        print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) Отбросил реплику: {reply[:80]!r}\033[0m", flush=True)
+                    reply = ""
                 if reply and reply.lower() not in [r.lower() for r in self.recent_bot_replies]:
                     await asyncio.sleep(random.uniform(3.5, 6.0) + min(15.0, len(reply) * random.uniform(0.20, 0.30)))
                     if not self.is_live or self.is_banned:
                         continue
                     send_ts = datetime.now().timestamp()
+                    self._echo_event.clear()
                     await channel.send(reply[:200])
-                    await asyncio.sleep(1.2)
-                    if self.last_notice_ts >= send_ts:
+                    try:
+                        await asyncio.wait_for(self._echo_event.wait(), timeout=3.0)
+                        delivered = True
+                    except asyncio.TimeoutError:
+                        delivered = False
+                    await asyncio.sleep(0.5)
+                    self._report_delivery(delivered, self.last_notice_ts >= send_ts)
+                    if not delivered:
+                        last_action_ts = datetime.now().timestamp()
+                        notice_hint = f" NOTICE: {self.last_notice_reason}" if self.last_notice_ts >= send_ts else " (NOTICE не пришёл — теневой фильтр прокси/канала)"
+                        print(f"\033[90m[{now_str()}]\033[0m \033[1;91mБот ({self.nick}) НЕ ДОСТАВЛЕНО:{notice_hint} | {reply}\033[0m", flush=True)
+                    elif self.last_notice_ts >= send_ts:
                         last_action_ts = datetime.now().timestamp()
                         print(f"\033[90m[{now_str()}]\033[0m \033[1;91mБот ({self.nick}) Error ({self.last_notice_reason}): {reply}\033[0m", flush=True)
                     else:
                         self.last_bot_message = reply
                         self.recent_bot_replies.append(reply)
+                        self.last_sent_record = (send_ts, context_text, reply)
                         GROUP_STATE['recent_phrases'].append(reply)
                         self.last_prompt_context = context_text
                         self.last_sent_time = datetime.now()
@@ -618,10 +885,10 @@ class ContextChatBot(commands.Bot):
                         _n_sent, _cnt_sent = self.acc["nick"], self.total_sent
                         _sync_read_write(lambda d: d.setdefault("sent_counts", {}).update({_n_sent: _cnt_sent}))
                         GROUP_STATE['last_post_ts'] = datetime.now().timestamp()
-                        GROUP_STATE['min_gap'] = random.randint(35, 65)
+                        GROUP_STATE['min_gap'] = random.randint(MIN_GAP_MIN, MIN_GAP_MAX)
                         last_action_ts = datetime.now().timestamp()
                         _, target_delay = self.get_chat_speed_and_delay()
-                        print(f"\033[90m[{now_str()}]\033[0m \033[1;92m>> [{self.nick} | {self.role_name}]: {reply}\033[0m", flush=True)
+                        print(f"\033[90m[{now_str()}]\033[0m \033[1;92m>> [{self.nick} @{TARGET_CHANNEL} | {self.role_name}]: {reply}\033[0m", flush=True)
             except Exception as e:
                 last_action_ts = datetime.now().timestamp()
                 err_txt = str(e)
@@ -647,33 +914,43 @@ def _ignore_ws_cancel(loop, context):
     loop.default_exception_handler(context)
 
 async def main():
+    _acquire_bot_lock()
     asyncio.get_running_loop().set_exception_handler(_ignore_ws_cancel)
     active_bots = {}  # nick -> (bot_instance, asyncio_task)
     GROUP_STATE['active_map'] = active_bots
     banned_nicks = {}  # (channel, nick) -> True
 
-    async with aiohttp.ClientSession() as session:
-        app_token = await get_app_access_token(session)
+    async with _OrigClientSession() as mon_session:
+        _acc_session = None
+        app_token = await get_app_access_token(mon_session)
         while True:
             try:
                 _accs_tmp = load_accounts(); _idx_tmp = int(os.environ.get("BOT_SINGLE_INDEX", "0")); my_chk_n = _accs_tmp[_idx_tmp]["nick"].lower() if _idx_tmp < len(_accs_tmp) else ""
-                if _check_proc_leader(my_chk_n, bool(banned_nicks)):
-                    live, category, title = await get_stream_info(session, app_token, TARGET_CHANNEL)
+                _am_banned = bool(my_chk_n) and banned_nicks.get((TARGET_CHANNEL.lower(), my_chk_n), False)
+                if _check_proc_leader(my_chk_n, _am_banned):
+                    live, category, title = await get_stream_info(mon_session, app_token, TARGET_CHANNEL)
                     _sync_read_write(lambda d: d.update({"is_live": live, "category": category, "title": title, "live_ts": time.time()}))
                 else:
                     _sd_live = _sync_read_write(lambda d: dict(d))
+                    if not _sd_live.get("live_ts", 0):
+                        await asyncio.sleep(2.5)
+                        _sd_live = _sync_read_write(lambda d: dict(d))
                     if time.time() - _sd_live.get("live_ts", 0) > OFFLINE_CHECK * 2:
-                        live, category, title = await get_stream_info(session, app_token, TARGET_CHANNEL)
+                        live, category, title = await get_stream_info(mon_session, app_token, TARGET_CHANNEL)
                     else:
                         live = _sd_live.get("is_live", False)
                         category = _sd_live.get("category", "")
                         title = _sd_live.get("title", "")
             except PermissionError:
-                app_token = await get_app_access_token(session)
-                live, category, title = await get_stream_info(session, app_token, TARGET_CHANNEL)
+                app_token = await get_app_access_token(mon_session)
+                live, category, title = await get_stream_info(mon_session, app_token, TARGET_CHANNEL)
             except Exception as e:
                 print(f"[{now_str()}] [Ошибка проверки статуса]: {e}", flush=True)
-                live, category, title = False, "", ""
+                # Не считаем ошибку API оффлайном — берём последнее известное состояние
+                _sd_fb = _sync_read_write(lambda d: dict(d))
+                live = bool(_sd_fb.get("is_live", False))
+                category = _sd_fb.get("category", "")
+                title = _sd_fb.get("title", "")
 
             accounts = load_accounts()
             _s_idx = os.environ.get("BOT_SINGLE_INDEX")
@@ -687,30 +964,38 @@ async def main():
                 if b_obj.is_banned:
                     banned_nicks[(TARGET_CHANNEL.lower(), nick.lower())] = True
                     active_bots.pop(nick, None)
+                elif b_task.done():
+                    print(f"[{now_str()}] [Монитор] Бот {nick} отключился, перезапускаю...", flush=True)
+                    active_bots.pop(nick, None)
 
             if live:
+                _activate_proxy_if_needed()
+                if _acc_session is None or _acc_session.closed:
+                    _acc_session = aiohttp.ClientSession()
+                acc_sess = _acc_session
                 ready_model = None
                 for idx, acc in enumerate(accounts):
                     nick = acc["nick"]
                     if nick in active_bots or banned_nicks.get((TARGET_CHANNEL.lower(), nick.lower())):
                         continue
                     try:
-                        fresh_tok = await refresh_account_token(session, acc)
+                        fresh_tok = await refresh_account_token(acc_sess, acc)
                         acc["access_token"] = fresh_tok
                     except Exception as e:
                         print(f"[{now_str()}] [Токен {nick}] Ошибка обновления: {e}", flush=True)
                         continue
 
-                    can_chat, reason = await check_can_chat_on_channel(session, app_token, fresh_tok, TARGET_CHANNEL)
+                    can_chat, reason = await check_can_chat_on_channel(acc_sess, app_token, fresh_tok, TARGET_CHANNEL)
                     if not can_chat:
                         print(f"[{now_str()}] [Пропуск {nick} -> #{TARGET_CHANNEL}] {reason}", flush=True)
                         continue
 
                     if ready_model is None:
                         ready_model = await asyncio.to_thread(check_initial_groq_model)
-                    is_leader = (len(active_bots) == 0)
+                    is_leader = _check_proc_leader(acc["nick"].lower(), False)
                     b_obj = ContextChatBot(acc, is_leader=is_leader)
                     b_obj.current_category = category
+                    b_obj.current_title = title
                     b_obj.is_live = True
                     b_task = asyncio.create_task(b_obj.start())
                     active_bots[nick] = (b_obj, b_task)
@@ -720,6 +1005,8 @@ async def main():
                 for nick, (b_obj, _) in active_bots.items():
                     if category and category != b_obj.current_category:
                         b_obj.current_category = category
+                    if title and title != getattr(b_obj, "current_title", ""):
+                        b_obj.current_title = title
 
                 next_check = (datetime.now() + timedelta(seconds=ONLINE_CHECK)).strftime("%H:%M:%S")
                 summary = ", ".join(f"{n}(отпр:{b.total_sent})" for n, (b, _) in active_bots.items()) or "нет активных (все в бане или нет прав)"
@@ -727,6 +1014,9 @@ async def main():
                 if _check_proc_leader(my_acc_n, bool(banned_nicks)):
                     pass
             else:
+                if _acc_session is not None and not _acc_session.closed:
+                    await _acc_session.close()
+                    _acc_session = None
                 _accs_o = load_accounts(); _idx_o = int(os.environ.get("BOT_SINGLE_INDEX", "0"))
                 _my_o = _accs_o[_idx_o]["nick"].lower() if _idx_o < len(_accs_o) else ""
                 if _check_proc_leader(_my_o, bool(banned_nicks)):
@@ -749,10 +1039,11 @@ async def main():
                 next_check = (datetime.now() + timedelta(seconds=OFFLINE_CHECK)).strftime("%H:%M:%S")
 
             my_n = accounts[0]["nick"] if accounts else ""
-            is_act = bool(live and active_bots and not banned_nicks)
+            _my_banned = bool(my_n) and banned_nicks.get((TARGET_CHANNEL.lower(), my_n.lower()), False)
+            is_act = bool(live and active_bots and not _my_banned)
             cur_sent = active_bots[my_n][0].total_sent if my_n in active_bots else 0
             all_st = _update_and_get_all_statuses(my_n, cur_sent, is_act)
-            if live and _check_proc_leader(my_n, bool(banned_nicks)):
+            if live and _check_proc_leader(my_n, _my_banned):
                 pass
             await asyncio.sleep(ONLINE_CHECK if live else OFFLINE_CHECK)
 

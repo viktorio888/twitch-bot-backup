@@ -3,6 +3,19 @@ import time
 import re
 import json
 import os
+
+def _atomic_write_json(path: str, data):
+    """Пишем во временный файл с pid и атомарно заменяем. Без лока:
+    читатель видит либо старую, либо новую версию, но никогда полузаписанный JSON."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as tf:
+            json.dump(data, tf, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except Exception:
+        try: os.unlink(tmp)
+        except Exception: pass
+        raise
 from collections import Counter
 from datetime import datetime
 import aiohttp
@@ -19,7 +32,7 @@ def _get_cds():
     try:
         with open(_GS, "a+", encoding="utf-8") as f:
             fcntl.flock(f, fcntl.LOCK_SH); f.seek(0)
-            d = json.load(f); f.flock(f, fcntl.LOCK_UN)
+            d = json.load(f); fcntl.flock(f, fcntl.LOCK_UN)
             return d.get("model_cooldowns", {})
     except Exception: return {}
 
@@ -30,7 +43,7 @@ def _set_shared_model(m: str):
             try: d = json.load(f)
             except Exception: d = {}
             d["active_model"] = m
-            f.seek(0); f.truncate(); json.dump(d, f); fcntl.flock(f, fcntl.LOCK_UN)
+            f.seek(0); f.truncate(); json.dump(d, f); f.flush(); fcntl.flock(f, fcntl.LOCK_UN)
     except Exception: pass
 
 def _set_cd(k, ts):
@@ -41,7 +54,7 @@ def _set_cd(k, ts):
             except Exception: d = {}
             c = d.setdefault("model_cooldowns", {})
             c.pop(k, None) if ts <= 0 else c.update({k: ts})
-            f.seek(0); f.truncate(); json.dump(d, f); fcntl.flock(f, fcntl.LOCK_UN)
+            f.seek(0); f.truncate(); json.dump(d, f); f.flush(); fcntl.flock(f, fcntl.LOCK_UN)
     except Exception: pass
 
 MODEL_COOLDOWNS = {}
@@ -83,8 +96,7 @@ def save_memory(channel: str, mem: dict):
         mem["regulars"] = dict(Counter(mem["regulars"]).most_common(30))
     mem["good_examples"] = mem["good_examples"][-10:]
     mem["auto_lore"] = mem.get("auto_lore", [])[-15:]
-    with open(get_memory_path(channel), "w", encoding="utf-8") as f:
-        json.dump(mem, f, ensure_ascii=False, indent=2)
+    _atomic_write_json(get_memory_path(channel), mem)
 
 RX_BAD_WORDS = re.compile(
     r"\b(пидор\w*|пидар\w*|педик\w*|гомик\w*|негр\w*|нигер\w*|нигг\w*|хач\w*|чурк\w*|жид\w*|даун\w*|аутист\w*|хохл\w*|хохол\w*|кацап\w*|москал\w*|"
@@ -117,7 +129,13 @@ def fix_twitch_emotes(text: str) -> str:
     words = text.split()
     fixed = []
     for w in words:
-        token = EMOTE_MAP[w.lower()] if w.lower() in EMOTE_MAP else w.lower()
+        wl = w.lower()
+        if wl in EMOTE_MAP:
+            token = EMOTE_MAP[wl]
+        else:
+            # Сохраняем оригинальный регистр: кастомные эмоуты (snowbo5Snow, kiarao3Rave),
+            # ники и аббревиатуры (MK1, X_TRIX_1) ломаются от .lower()
+            token = w
         if not fixed or fixed[-1].lower() != token.lower():
             fixed.append(token)
     res = " ".join(fixed)
@@ -127,25 +145,28 @@ def fix_twitch_emotes(text: str) -> str:
 
 def get_prioritized_models() -> list[str]:
     now = time.time()
-    ready = [m for m in GROQ_MODELS if now >= _get_cds().get(m, 0)]
+    cds = _get_cds()
+    n_keys = max(1, len(ai_clients))
+    ready = [m for m in GROQ_MODELS if any(now >= cds.get(f"{k}:{m}", 0) for k in range(n_keys))]
     if ready:
         return ready
-    # Если все в кулдауне — пробуем ту, у которой таймер истекает раньше всех
-    return sorted(GROQ_MODELS, key=lambda m: _get_cds().get(m, 0))
+    # Если все пары ключ:модель в кулдауне — пробуем модель с самым ранним истечением
+    return sorted(GROQ_MODELS, key=lambda m: min(cds.get(f"{k}:{m}", 0) for k in range(n_keys)))
 
 def check_initial_groq_model() -> str:
     global ACTIVE_MODEL
     ACTIVE_MODEL = get_prioritized_models()[0]
     return ACTIVE_MODEL
 
-def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_penalty: float = 0.5, max_tokens: int = 350) -> str:
+def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_penalty: float = 0.5, max_tokens: int = 120) -> str:
     global ACTIVE_MODEL
     last_err = None
     candidates = get_prioritized_models()
     pairs = [(k_i, m) for m in candidates for k_i in range(len(ai_clients))]
-    pairs.sort(key=lambda x: _get_cds().get(f"{x[0]}:{x[1]}", 0))
+    cds0 = _get_cds()
+    pairs.sort(key=lambda x: cds0.get(f"{x[0]}:{x[1]}", 0))
     for k_i, model_name in pairs:
-        if time.time() < _get_cds().get(f"{k_i}:{model_name}", 0):
+        if time.time() < cds0.get(f"{k_i}:{model_name}", 0):
             continue
         try:
             kwargs = {
@@ -182,7 +203,7 @@ def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_
                 _set_cd(f"{k_i}:{model_name}", time.time() + 86400)
                 continue
             raise e
-    raise last_err
+    raise last_err or RuntimeError("Все модели и ключи Groq в кулдауне")
 
 async def ensure_valid_chat_token(session: aiohttp.ClientSession) -> str:
     with open(TOKENS_FILE, "r", encoding="utf-8") as f:
@@ -232,7 +253,13 @@ async def get_stream_info(session: aiohttp.ClientSession, app_token: str, channe
     async with session.get(url, headers=headers) as resp:
         if resp.status == 401:
             raise PermissionError("Token expired")
-        streams = (await resp.json()).get("data", [])
+        if resp.status != 200:
+            raise RuntimeError(f"Twitch API status {resp.status}")
+        try:
+            data = await resp.json()
+        except Exception as e:
+            raise RuntimeError(f"Twitch API не-JSON: {e}")
+        streams = data.get("data", [])
         if not streams:
             return False, "", ""
         st = streams[0]
@@ -285,21 +312,36 @@ async def check_can_chat_on_channel(session: aiohttp.ClientSession, app_token: s
 ACCOUNTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "accounts.json")
 
 def load_accounts() -> list[dict]:
-    if os.path.exists(ACCOUNTS_FILE):
-        return json.load(open(ACCOUNTS_FILE, encoding="utf-8"))
-    return []
+    if not os.path.exists(ACCOUNTS_FILE):
+        return []
+    lock_path = ACCOUNTS_FILE + ".lock"
+    try:
+        with open(lock_path, "a") as lf:
+            fcntl.flock(lf, fcntl.LOCK_SH)
+            try:
+                with open(ACCOUNTS_FILE, encoding="utf-8") as f:
+                    return json.load(f)
+            finally:
+                fcntl.flock(lf, fcntl.LOCK_UN)
+    except Exception:
+        return []
 
 def update_account_atomic(nick: str, updates: dict):
-    with open(ACCOUNTS_FILE, "a+", encoding="utf-8") as f:
-        fcntl.flock(f, fcntl.LOCK_EX); f.seek(0)
-        accs = json.load(f)
-        for x in accs:
-            if x.get("nick") == nick: x.update(updates)
-        f.seek(0); f.truncate(); json.dump(accs, f, ensure_ascii=False, indent=2)
-        fcntl.flock(f, fcntl.LOCK_UN)
+    lock_path = ACCOUNTS_FILE + ".lock"
+    with open(lock_path, "a") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        try:
+            with open(ACCOUNTS_FILE, encoding="utf-8") as f:
+                accs = json.load(f)
+            for x in accs:
+                if x.get("nick") == nick:
+                    x.update(updates)
+            _atomic_write_json(ACCOUNTS_FILE, accs)
+        finally:
+            fcntl.flock(lf, fcntl.LOCK_UN)
 
 def save_accounts(accs: list[dict]):
-    json.dump(accs, open(ACCOUNTS_FILE, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    _atomic_write_json(ACCOUNTS_FILE, accs)
 
 def get_bot_style_path(channel: str, nick: str) -> str:
     bdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "channels", channel.lower(), "bots")
@@ -320,7 +362,7 @@ def load_bot_style(channel: str, nick: str) -> dict:
 def save_bot_style(channel: str, nick: str, style_data: dict):
     bp = get_bot_style_path(channel, nick)
     style_data["good_examples"] = style_data.get("good_examples", [])[-12:]
-    json.dump(style_data, open(bp, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    _atomic_write_json(bp, style_data)
 
 async def refresh_account_token(session: aiohttp.ClientSession, acc: dict) -> str:
     nick = acc["nick"]
