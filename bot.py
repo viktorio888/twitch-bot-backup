@@ -217,6 +217,7 @@ class ContextChatBot(commands.Bot):
         self.role_prompt = account.get("role_prompt", "")
         super().__init__(token=account["access_token"], prefix="!", initial_channels=[TARGET_CHANNEL])
         self.style_memory = load_bot_style(TARGET_CHANNEL, account["nick"])
+        self._clean_good_examples()
         self.chat_history = deque(maxlen=CONTEXT_SIZE)
         self.recent_bot_replies = deque(maxlen=10)
         self.last_bot_message = ""
@@ -283,7 +284,7 @@ class ContextChatBot(commands.Bot):
                 bot_nick = (self.nick or self.acc["nick"]).lower()
                 if bot_nick in low_t or any(w in low_t for w in ["lul", "хаха", "ахах", "жиза", "база", "факт", "согл", "4head", "kekw", "плюс"]) or low_t.strip() in ["+", "++", "да", "ага"]:
                     ex = self.style_memory.setdefault("good_examples", [])
-                    if not any(x.get("reply") == rep_str for x in ex):
+                    if not self._ctx_has_bot(ctx_str) and not any(x.get("reply") == rep_str for x in ex):
                         ex.append({"context": ctx_str, "reply": rep_str})
                         save_bot_style(TARGET_CHANNEL, self.acc["nick"], self.style_memory)
                     self.last_sent_record = None
@@ -309,7 +310,7 @@ class ContextChatBot(commands.Bot):
                 )
                 if is_reaction:
                     examples = self.style_memory.setdefault("good_examples", [])
-                    if not any(ex.get("reply") == rep_str for ex in examples):
+                    if not self._ctx_has_bot(ctx_str) and not any(ex.get("reply") == rep_str for ex in examples):
                         examples.append({"context": ctx_str, "reply": rep_str})
                         save_bot_style(TARGET_CHANNEL, self.acc["nick"], self.style_memory)
                     self.last_sent_record = None
@@ -332,7 +333,7 @@ class ContextChatBot(commands.Bot):
             markers = ["lul", "ахах", "хах", "жиза", "база", "факт", "+", "согл", bot_nick]
             if any(m in text.lower() for m in markers):
                 _ex = self.style_memory.setdefault("good_examples", [])
-                if not any(x.get("reply") == self.last_bot_message for x in _ex):
+                if not self._ctx_has_bot(self.last_prompt_context) and not any(x.get("reply") == self.last_bot_message for x in _ex):
                     _ex.append({
                         "context": self.last_prompt_context[-250:],
                         "reply": self.last_bot_message,
@@ -540,6 +541,59 @@ class ContextChatBot(commands.Bot):
         recent = [(ts, line) for ts, line in self.chat_history if ts >= now_ts - 360]
         return recent[-6:]
 
+    _GENERIC_VIEWER = {"игривый", "игривая", "игривое", "саркастичный", "саркастичная",
+                       "саркастическая", "энергичный", "энергичная", "эмоциональный", "эмоциональная",
+                       "дружелюбный", "дружелюбная", "весёлый", "веселый", "позитивный", "позитивная",
+                       "активный", "активная", "смешной", "добрый", "милый", "спокойный",
+                       "повторяющийся", "реактивный", "лёгкий", "легкий", "ироничный", "юморной"}
+
+    def _ctx_has_bot(self, ctx: str) -> bool:
+        low = (ctx or "").lower()
+        return any(n and n in low for n in ALL_BOT_NICKS)
+
+    def _clean_good_examples(self):
+        ex = self.style_memory.get("good_examples", [])
+        if not ex:
+            return
+        ex2 = [x for x in ex if not self._ctx_has_bot(x.get("context", ""))]
+        if len(ex2) != len(ex):
+            self.style_memory["good_examples"] = ex2
+            try:
+                save_bot_style(TARGET_CHANNEL, self.acc["nick"], self.style_memory)
+            except Exception:
+                pass
+
+    def _lore_tokens(self, text: str) -> set:
+        out = set()
+        for w in re.findall(r"[а-яёa-z0-9_]{4,}", (text or "").lower()):
+            if w not in STOP_WORDS:
+                out.add(w)
+        return out
+
+    def _lore_grounded(self, fact: str, chat_dump: str) -> bool:
+        return len(self._lore_tokens(fact) & self._lore_tokens(chat_dump)) >= 2
+
+    def _viewer_note_too_generic(self, note: str) -> bool:
+        toks = [t.strip(".,!?;:()\"'").lower() for t in note.split() if t.strip(".,!?;:()\"'")]
+        if not toks:
+            return True
+        if len(toks[-1]) <= 2:
+            return True
+        gen = sum(1 for t in toks if t in self._GENERIC_VIEWER)
+        return gen >= max(1, len(toks) - 1)
+
+    def _viewer_note_dup(self, vn: dict, note: str) -> bool:
+        nt = {w.lower() for w in re.findall(r"[а-яёa-z0-9_]{3,}", note) if w.lower() not in STOP_WORDS}
+        if not nt:
+            return True
+        for v in list(vn.values())[-8:]:
+            vt = {w.lower() for w in re.findall(r"[а-яёa-z0-9_]{3,}", v or "") if w.lower() not in STOP_WORDS}
+            if not vt:
+                continue
+            if len(nt & vt) / max(1, min(len(nt), len(vt))) >= 0.6:
+                return True
+        return False
+
     async def extract_channel_lore(self):
         existing = self.memory.get("manual_lore", []) + self.memory.get("auto_lore", [])
         known_text = "\n".join(f"- {x}" for x in existing) if existing else "пока ничего"
@@ -549,12 +603,17 @@ class ContextChatBot(commands.Bot):
             f"Реальные сообщения зрителей из чата:\n{chat_dump}\n\n"
             "Задача: найди ОДИН конкретный реальный факт, локальный мем или тему стрима, которые ПРЯМО УПОМИНАЛИСЬ зрителями в сообщениях выше "
             "и которых ещё нет в списке известных фактов. Строго запрещено выдумывать или домысливать то, чего не было в чате. "
+            "Не пиши обобщений вроде «в чате обсуждали…» или «зрители говорили…» — только конкретный факт (имя, событие, игра, мем) с теми же словами, что в чате. "
             "Напиши факт ОДНИМ очень коротким предложением (не длиннее 12-15 слов) по-русски. Если в чате не было ничего нового и конкретного — ответь строго словом: НЕТ"
         )
         try:
             fact = await asyncio.to_thread(call_groq_with_fallback, [{"role": "user", "content": prompt}], 0.2, 0.0, 900)
             fact = fact.strip().strip("-•. ")
-            if fact and "нет" not in fact.lower()[:6] and len(fact) > 10:
+            low = fact.lower()
+            if (fact and "нет" not in low[:6] and 10 < len(fact) < 140
+                    and not low.startswith(("в чате", "чат ", "зрители", "зритель "))
+                    and "обсуждали" not in low
+                    and self._lore_grounded(fact, chat_dump)):
                 self.memory["auto_lore"] = (self.memory.get("auto_lore", []) + [fact])[-3:]
                 auts = [m.split(":", 1)[0].strip().lower() for m in self.lore_buffer if ":" in m]
                 if auts:
@@ -562,16 +621,25 @@ class ContextChatBot(commands.Bot):
                     if tv not in ALL_BOT_NICKS:
                         vl = [m for m in self.lore_buffer if m.lower().startswith(tv + ":")][-4:]
                         if vl:
-                            nr = await asyncio.to_thread(call_groq_with_fallback, [{"role": "user", "content": f"В 3-5 словах опиши манеру или интерес зрителя {tv} по этим сообщениям:\n" + "\n".join(vl)}], 0.3, 0.0, 45)
-                            nc = nr.strip().strip('"').strip(".")
-                            if 3 <= len(nc) <= 60:
+                            nr = await asyncio.to_thread(call_groq_with_fallback, [{"role": "user", "content": f"Опиши в 3-5 словах, что зритель {tv} обычно пишет или чем запоминается (темы, шутки, поведение; без общих прилагательных типа «игривый, саркастичный»). Одно короткое предложение, без кавычек. Если конкретики не видно — ответь: НЕТ\n\nЕго сообщения:\n" + "\n".join(vl)}], 0.3, 0.0, 70)
+                            nc = (nr or "").strip().strip('"').strip("'").strip().strip(".")
+                            bad_nc = (not nc or nc.lower().startswith(("нет", "неизвестно")) or len(nc) < 3 or len(nc) > 70
+                                      or nc.endswith((",", ":", "-", "—")) or ":" in nc
+                                      or self._viewer_note_too_generic(nc))
+                            if not bad_nc:
                                 vn = self.memory.setdefault("viewer_notes", {})
-                                vn[tv] = nc
-                                if len(vn) > 15: vn.pop(next(iter(vn)))
+                                if not self._viewer_note_dup(vn, nc):
+                                    vn[tv] = nc
+                                    if len(vn) > 15: vn.pop(next(iter(vn)))
+                vn2 = self.memory.get("viewer_notes") or {}
+                if vn2:
+                    for k in [k for k, v in list(vn2.items()) if (not v) or v.strip().endswith((",", ":")) or ":" in v or len(v.strip()) < 3]:
+                        vn2.pop(k, None)
                 save_memory(TARGET_CHANNEL, self.memory)
                 print(f"\033[90m[{now_str()}]\033[0m \033[96m[Память #{TARGET_CHANNEL}] Новый факт: {fact}\033[0m", flush=True)
         except Exception:
             pass
+
 
     def build_system_prompt(self) -> str:
         top_words = [k for k, _ in Counter(self.memory["slang"]).most_common(12)]
@@ -750,7 +818,10 @@ class ContextChatBot(commands.Bot):
                     wl = max(0, int(eff_delay - (now_ts - last_action_ts)))
                     sn = (self.nick or self.acc["nick"])[:10]; m_short = srv_mod.ACTIVE_MODEL.split("/")[-1]; gap_rem = max(0, int(GROUP_STATE["min_gap"] - (now_ts - GROUP_STATE["last_post_ts"])))
                     gap_str = f" (эстафета {gap_rem}с)" if gap_rem > 0 else ""
-                    print(f"\033[90m[{now_str()}] ~ {self.nick} @{TARGET_CHANNEL}: КД {wl}с{gap_str}\033[0m", flush=True)
+                    if wl > 0:
+                        print(f"\033[90m[{now_str()}] ~ {self.nick} @{TARGET_CHANNEL}: КД {wl}с{gap_str}\033[0m", flush=True)
+                    elif gap_rem > 0:
+                        print(f"\033[90m[{now_str()}] ~ {self.nick} @{TARGET_CHANNEL}: эстафета {gap_rem}с\033[0m", flush=True)
                 continue
 
             fresh_with_ts = self.get_fresh_context_with_ts()
@@ -758,8 +829,7 @@ class ContextChatBot(commands.Bot):
             if self.new_messages_count < MIN_NEW_MSGS or len(fresh_msgs) < MIN_NEW_MSGS:
                 if DEBUG_CONTEXT and now_ts - self.last_debug_pulse >= 60:
                     self.last_debug_pulse = now_ts
-                    sn = (self.nick or self.acc["nick"])[:10]; m_short = srv_mod.ACTIVE_MODEL.split("/")[-1]
-                    print(f"\033[90m[{now_str()}] [{sn}|{self.role_name}] Жду чат ({self.new_messages_count}/{MIN_NEW_MSGS} репл)\033[0m", flush=True)
+                    print(f"\033[90m[{now_str()}] [{self.nick or self.acc['nick']}|{self.role_name}] Жду чат ({self.new_messages_count}/{MIN_NEW_MSGS} репл)\033[0m", flush=True)
                 _, target_delay = self.get_chat_speed_and_delay()
                 continue
 
@@ -929,7 +999,13 @@ async def main():
                 _am_banned = bool(my_chk_n) and banned_nicks.get((TARGET_CHANNEL.lower(), my_chk_n), False)
                 if _check_proc_leader(my_chk_n, _am_banned):
                     live, category, title = await get_stream_info(mon_session, app_token, TARGET_CHANNEL)
-                    _sync_read_write(lambda d: d.update({"is_live": live, "category": category, "title": title, "live_ts": time.time()}))
+                    def _upd_live_state(d):
+                        d.update({"is_live": live, "category": category, "title": title, "live_ts": time.time()})
+                        if live:
+                            d["was_offline"] = False
+                            d["offline_wait_logged"] = False
+                            d["offline_stopped_logged"] = False
+                    _sync_read_write(_upd_live_state)
                 else:
                     _sd_live = _sync_read_write(lambda d: dict(d))
                     if not _sd_live.get("live_ts", 0):
@@ -1019,15 +1095,17 @@ async def main():
                     _acc_session = None
                 _accs_o = load_accounts(); _idx_o = int(os.environ.get("BOT_SINGLE_INDEX", "0"))
                 _my_o = _accs_o[_idx_o]["nick"].lower() if _idx_o < len(_accs_o) else ""
-                if _check_proc_leader(_my_o, bool(banned_nicks)):
-                    def _once_off(d):
-                        prev = d.get("was_offline", False)
-                        d["was_offline"] = True
-                        return not prev
-                    if _sync_read_write(_once_off):
+                _my_off_banned = bool(_my_o) and banned_nicks.get((TARGET_CHANNEL.lower(), _my_o), False)
+                _am_lead_off = _check_proc_leader(_my_o, _my_off_banned)
+                if _am_lead_off:
+                    def _offline_wait_once(d):
+                        if not d.get("offline_wait_logged", False):
+                            d["offline_wait_logged"] = True
+                            return True
+                        return False
+                    if _sync_read_write(_offline_wait_once):
                         print(f"\033[90m[{now_str()}]\033[0m [Монитор] #{TARGET_CHANNEL} ОФФЛАЙН. Тихое ожидание эфира (проверка каждые {OFFLINE_CHECK}с)...", flush=True)
                 if active_bots:
-                    print(f"[{now_str()}] [Монитор] #{TARGET_CHANNEL} ОФФЛАЙН. Отключаю всех ботов ({len(active_bots)})...", flush=True)
                     for nick, (b_obj, b_task) in list(active_bots.items()):
                         if b_obj.is_leader:
                             save_memory(TARGET_CHANNEL, b_obj.memory)
@@ -1036,6 +1114,13 @@ async def main():
                         asyncio.create_task(b_obj.close())
                         b_task.cancel()
                     active_bots.clear()
+                    def _offline_stop_once(d):
+                        if not d.get("offline_stopped_logged", False):
+                            d["offline_stopped_logged"] = True
+                            return True
+                        return False
+                    if _sync_read_write(_offline_stop_once):
+                        print(f"\033[90m[{now_str()}]\033[0m [Монитор] #{TARGET_CHANNEL} ОФФЛАЙН. Боты остановлены.", flush=True)
                 next_check = (datetime.now() + timedelta(seconds=OFFLINE_CHECK)).strftime("%H:%M:%S")
 
             my_n = accounts[0]["nick"] if accounts else ""
