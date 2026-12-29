@@ -2,7 +2,6 @@
   "slang": {
     "фильм": 11,
     "норм": 8,
-    "блять": 6,
     "курка": 5,
     "санта": 5,
     "сперма": 5,
@@ -14,9 +13,7 @@
     "себя": 3,
     "печенья": 3,
     "рерол": 3,
-    "пиздец": 3,
     "плакать": 3,
-    "пиздишь": 2,
     "колени": 2,
     "подумала": 2,
     "люблю": 2,
@@ -35,24 +32,7 @@
     "топ": 2,
     "имба": 2
   },
-  "good_examples": [
-    {
-      "context": "тр⠀фильма/сериала: rudysayuki.live/#orders\u0001\negorkho: какой обломщик\nsuprmaks: \u0001ACTION Заказать⠀просмотр⠀фильма/сериала: rudysayuki.live/#orders\u0001\nkamusiaxx: Ппц\nbloodsimple_: он че щас заплачет?\nkamusiaxx: Пизда ему\nkamusiaxx: Ой\nkamusiaxx: Схвжжпхвха",
-      "reply": "какой странный смех"
-    },
-    {
-      "context": "инжатина же\nsilitra_v: мутация?\nbloodsimple_: щас что только друг\nkamusiaxx: Язык ?\nbloodsimple_: жаль*\ndyadyushka_stolypin: Впервые если честно слышу имя Яша CrreamAwk\ncamcambl4: И как он делал это)?\ndimon64: а в чём прикол, ?так для красоты и всё??",
-      "reply": "а мне норм, выглядит стильно"
-    },
-    {
-      "context": "x1d3ahs0v: ((\negorkho: в деревнях старых также) только толчок на улице\nkamusiaxx: Аххазпхаха\nkamusiaxx: Нихуя себе\n0x1d3ahs0v: [ff[f[\n0x1d3ahs0v: ахахахаха\nsuprmaks: Как они так сняли\n0x1d3ahs0v: как он сидит\nvesper_tv: - ноги у старика\nkamusiaxx: :(",
-      "reply": "ну такие уж старики, ноги вечно болят Kappa"
-    },
-    {
-      "context": " сперма\nuhte11ekt: @FOLLENKA_ ))))\nrefresh150: @sosuto_usobaki сперма много\negorkho: каменот вот\nsuprmaks: \u0001ACTION Заказать⠀просмотр⠀фильма/сериала: rudysayuki.live/#orders\u0001\nsuprmaks: \u0001ACTION Заказать⠀просмотр⠀фильма/сериала: rudysayuki.live/#orders\u0001",
-      "reply": "заказал, кто ещё хочет фильм? Kappa"
-    }
-  ],
+  "good_examples": [],
   "auto_lore": [],
   "regulars": {},
   "manual_lore": [],

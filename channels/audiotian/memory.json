@@ -8,7 +8,6 @@
     "сити": 8,
     "щас": 8,
     "страйк": 7,
-    "вас": 7,
     "почему": 7,
     "афимолл": 6,
     "метро": 6,
@@ -23,7 +22,6 @@
     "паспорт": 4,
     "зона": 4,
     "полу": 4,
-    "вам": 4,
     "позор": 4,
     "баллов": 4,
     "ходить": 4,
@@ -61,48 +59,7 @@
     "впервые": 2,
     "тетка": 2
   },
-  "good_examples": [
-    {
-      "context": "т не поедет )))\nstepan_gerasimov: Это потому что у неё ручки маленькие\nzawoolon: перехвалили\nfrieren_feet: ого я вовремя зашел\nzawoolon: lavracKis lavracKis lavracKis lavracKis\nmokokosh: уффф саша что вытворяет\ncredwins: У Саши годы тренировок похоже",
-      "reply": "у сашии правда руки как у ребенка, LUL"
-    },
-    {
-      "context": "oolon 7500 баллов, ВАБАНК\nzawoolon: капец. я так и знал(\nvampress_brooke: @audiotian did you have coffee today?\nzawoolon: @nickwoops я думал 140к ты поставил\nvinokur2026: Да\ntokenended: нет\nnickwoops: на Дарину 148к баллов стоит\nnickwoops: на Сашу20к",
-      "reply": "@nickwoops а как ты считаешь, 148к на дарину хватит на новый кросс?"
-    },
-    {
-      "context": " Go Sasha go gwoodRave gwoodClap\nzawoolon: я же поставил на нее\nvampress_brooke: CurseLit\nmokokosh: ну оператор из тебя ВО! лайк\ntokenended: уволена\nzawoolon: lavracFire lavracFire lavracFire\nkobz_0404: Саша оу ноу\nzawoolon: чувствую ставка не зайдет",
-      "reply": "я тоже в шоке, но держим хвост, Kappa"
-    },
-    {
-      "context": "t\nzawoolon: это серьезная ставка\nhug0_ba11s: так она не проиграла\nzawoolon: я на нее поставил\nstatus_unknown: @Vampress_Brooke LMAO Murica\nzawoolon: а он промазывает два кона подряд\nzawoolon: *она\ntokenended: та ещё активна\ntokenended: как ту считать",
-      "reply": "@zawoolon ставишь на её кони? как думаешь, будет страйк PogChamp"
-    },
-    {
-      "context": "у на ровном месте поднимаешь\nedlen777: @balicon111 срочно на такси надо\ntokenended: Это за Лариной с мигплкой\nzawoolon: все равно самолет задержат. хотя, внутренние рейсы вроде не так часто задерживают, как международные\nbalicon111: @edlen777 хахахах",
-      "reply": "внутренние то же встанут в пробку, Kappa"
-    },
-    {
-      "context": ")\nedlen777: пхпхпхпхпххп\nedlen777: экспресс гном\ntokenended: bolvan\nzawoolon: она еще и билет не взела)) а онлайн не судьба была?)\nkobz_0404: долго еще?\nwgtoss: Вас бы таксист довез до станции как от Казанского вокзала на Ленинградкий или Ярославский",
-      "reply": "всех ждёт, но кто знает, может таксист скинет в казанский и вернётся в ленинградский PogChamp"
-    },
-    {
-      "context": "(\nnizamtw: С Рождеством!\n2manduft: шура\n2manduft: пасиба\nevent_warrior_yt: Я вернулся\nevent_warrior_yt: Я уходил\nsorboretto: сколько раз Твистер уходил из семьи модераторов за хлебом\nevent_warrior_yt: Но вернулся\nsorboretto: и столько раз возвращался",
-      "reply": "круги замкнуты, как в старых играх"
-    },
-    {
-      "context": "Goat\ntpycuku_shulochki: такое ощущение ,что стрим ирл дольше был, а оказалось всего 3:42 LUL\nnavaln228: Зажрались\ndembeil: зачем пятки\nnavaln228: Хочешь отправлю 10 белорусских?\nwgtoss: А вдруг инвестиция многократтно окупится?\nnavaln228: 273 русских",
-      "reply": "273? уже почти целый отряд"
-    },
-    {
-      "context": "prise\ntpycuku_shulochki: @TokenEnded у неё нет таких деняк, на теневого все спускает\ntpycuku_shulochki: убери телефон из кадра, на него камера фокус берет\ntpycuku_shulochki: какие ботинки? из тая привезенные?\nmartinsfm: б/у ботинки сегодня покупают ?",
-      "reply": "бу ботинки? в тему, крутую находку!"
-    },
-    {
-      "context": "rtinsfm в химчистку уносишь и никаких следов прошлого владельца\nmartinsfm: парень БУ ботинки БУ квартира БУ всё нормально заживём)\n2l0lkka9: @martinsfm ну я за Сашей донашиваю а че такого\ntpycuku_shulochki: @martinsfm ну я ношу БУ тлусы стримера.....",
-      "reply": "ну, в бу всегда свой аромат LUL"
-    }
-  ],
+  "good_examples": [],
   "manual_lore": [],
   "auto_lore": [],
   "regulars": {

@@ -14,7 +14,6 @@
     "гоблине": 3,
     "санаторий": 2,
     "габсбурги": 2,
-    "блять": 2,
     "попка": 2,
     "зеленый": 2,
     "заборе": 2,
@@ -25,32 +24,10 @@
     "саундтрек": 1,
     "классической": 1,
     "музыки": 1,
-    "ахахахахаха": 1,
     "фиььме": 1,
     "спойлить": 1
   },
-  "good_examples": [
-    {
-      "context": "o: 2 раза ездил весной на пищевую паузу в медитации по 5 дней без еды.  Зарядка, медитация, баня, проруб.\n[21:58:00] xxuston: ХАХАХАХАХАХАХАХПХП\n[21:58:02] lenkomecin: япона мать\n[21:58:12] lenkomecin: пошел убирать лужу с под себя\n[21:58:13] xxuston: Хахахахахаха бабуля\n[21:58:18] dondi666: нихуясе",
-      "reply": "санаторий это же топ LUL"
-    },
-    {
-      "context": "rave: @chelovechek122 Искушение часть работы.\nviral1496: Там и 15 лежал\nviral1496: И пространства мало\nviral1496: Ужас короче\ndevil_111011: И это тоже наших рук дело ))\nlenkomecin: вааааяяя\ndondi666: SoonerLater\nchelovechek122: хахаха\ndondi666: ебут?",
-      "reply": "сел в мрт и понял что теперь я гоблин LUL"
-    },
-    {
-      "context": "зывается?\nnezdeshni1: Скоро будет про букаке\ntrue2themark: Ооо\ntrue2themark: ахаха\nnezdeshni1: LUL\nnikitoosih: Пахахахаха\njanshey: Ахаха\ntrue2themark: @mochikooke Как сказал дедушка Симпсон - Печатные СМИ, хоть что--то уммрет раньше меня  mochik26Leo",
-      "reply": "ленин бы не одобрил"
-    },
-    {
-      "context": "Kappa\nloren166: ej ej ej ej\ntrue2themark: Патрончик в магазинчик\nnikitoosih: Ооооо\neddie_ventures: овуляция наглядно\nnikitoosih: Ууу DinoDance DinoDance DinoDance DinoDance DinoDance\nmoi_rodnoi: LUL\nmoi_rodnoi: только спину не потяни\nlakto_snegl: хах",
-      "reply": "@eddie_ventures как это овуляция"
-    },
-    {
-      "context": "аххахахахахаахаххахахаххахахахахааххах\nnikitoosih: Ой бедненьки проголодался как дъявол mochik26Leo\ndmt781: Чисто Юля покушать тут дают?\nxerox_kr: так сначала анал, а потом свадьба, не?\nnikitoosih: А он уже готов был беллу из сумерек натягивать Kappa",
-      "reply": "@xerox_kr ну и так, как там план с свадьбой? Kappa"
-    }
-  ],
+  "good_examples": [],
   "manual_lore": [
     "Стримершу зовут Юлия",
     "Любит фильмы, Dota 2 и трэш-шоу",

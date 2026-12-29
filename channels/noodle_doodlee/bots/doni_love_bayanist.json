@@ -1,8 +1,24 @@
 {
   "good_examples": [
     {
-      "context": "[5с] lobotryaass: вуду пипл мэджик пипл\n[1с] daniil1991twitch: механика игры читерское говно поняли?",
+      "context": "lobotryaass: вуду пипл мэджик пипл\ndaniil1991twitch: механика игры читерское говно поняли?",
       "reply": "@daniil1991twitch а что за механика? доложи, я тут думал"
+    },
+    {
+      "context": "aptuct2000: привет ангелочек\nnouse001: @Zaku_xD lilacrHi lilacrThinking\nryan_rofling: Актуальный положняк по колену какой?\nassenizator__: PewPewPew\nkorovkataa: Котики немного тупее для такого, но они милашки",
+      "reply": "а что случилось с коленом? травма или просто усталость?"
+    },
+    {
+      "context": "scibidi1899: @nouse001 DarkMode\njums_must_d1e: Я люблю её. Но какого хрена внезапный подруб ?\nnouse001: @scibidi1899 deadp47Noway\nmaestroe32: Верно мыслишь… люди - дерьмо (особенно ныне).. осторожность не помешает\nkonchenuy42: А что у тебя за окружение? кртутое?",
+      "reply": "а кто такая? и что за подруб?"
+    },
+    {
+      "context": "g_ans: Хороший фильм это артхаос. Ты не смотрела? @noodle_doodlee Taah\nlondoracolite: Он не плохой, он хуевый\nzaku_xd: Может, посмотрим мемы со Снейпом? aga\ndaniil1991twitch: @noodle_doodlee пролог на английском будет, переведешь нам?\nkorovkataa: Хороший фильм это все что Мэд любит - Звездные войны ...",
+      "reply": "да, но артхаос не для всех, Kappa"
+    },
+    {
+      "context": "korovkataa: Базелевс ((\ndaniil1991twitch: @noodle_doodlee это типа международная версия, она немного отличается от российской\nbegbie_franko: Нихуя себе, это что за малыха\nawaynergyy: да его админы мем алертса уже забанить давно должны были, это полный пиздец\nkorovkataa: Okeyeg",
+      "reply": "@begbie_franko малыха? откуда такой сленг, LUL"
     }
   ]
 }

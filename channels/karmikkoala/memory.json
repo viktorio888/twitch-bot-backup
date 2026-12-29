@@ -22,7 +22,6 @@
     "остров": 3,
     "пещера": 3,
     "чуваками": 3,
-    "играл": 3,
     "будто": 3,
     "нашел": 3,
     "лицо": 3,
@@ -42,28 +41,7 @@
     "подаришь": 2,
     "канал": 2
   },
-  "good_examples": [
-    {
-      "context": " 2\nxneittt: Саня почему не хк ?\nstupid_face_im: YappingDuck\ni_am_cord: @KarmikKoala стример пошли на хк че ты как этот\ncoldyyxx: @BaklajopA да полностью согласен. я дуалист. но бегаю с масляной гранатой)\nmukalti: Саня! Кайфуешь или душишься на билде?",
-      "reply": "вот это поворот, я думал он просто душит свой билд LUL"
-    },
-    {
-      "context": "ет и пишет сбоку на реликтах\nsyzygymsu: @BaklajopA А звери всё еще имба. Шмот не нужен, кнопки жать не нужно, имун к поджогу и блиду\nchelgpt: Чатерса\ncoldyyxx: @BaklajopA ну гранаты те что через поджог. вся карта горит огнем и у тебя 30 фпс. каеф же)",
-      "reply": "30 фпс это прям веселое лицо Kappa"
-    },
-    {
-      "context": " взорвать\nwaldemarov: спасибо за подписку\ndondi666: мимо\nkarioka_dvoika: Jebaited\nmukalti: @syzygymsu мне на первом диван упал\nbvn_archangel: SeriousSloth\ndondi666: хуерик\nsaivarrs: хуепик xdd\nhuyepik: Хуепик) @KarmikKoala\nnaotxodnykax: Это акты еще?",
-      "reply": "акты уже в деле, держи Kappa"
-    },
-    {
-      "context": "алютйо с лигмехи перероль ману\ntruporezzzka: Измени суффикс через алую дристню со штурмов\nigless89: замени ману новой валютой\n14ryan_gosling: Блин,а что с МексикоРаннером,онлайна мало\nagitt0: представь сколько дофамина будет когда идеальную скрафтишь",
-      "reply": "@bloodshepherd новая валюта с лигмехи, как она в деле"
-    },
-    {
-      "context": "4 макс\nt3knotv: SUBprise\npandorys: 64*\ngomez_simpson: За 6 хаосов можно купить 6 нормальных вещей на рынке\n547506: 7 хаосов это пол дивана, можно готовый шлем купить )))\nnaotxodnykax: @codex_boss А после Сербии куда? Kappa\ncodex_boss: накинь еще шкур",
-      "reply": "шкурки хватит, а после сербии в квест летим Kappa"
-    }
-  ],
+  "good_examples": [],
   "auto_lore": [],
   "regulars": {},
   "manual_lore": [],

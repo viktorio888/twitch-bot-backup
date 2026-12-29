@@ -2,7 +2,6 @@
   "slang": {
     "юль": 5,
     "описании": 4,
-    "вас": 4,
     "макана": 4,
     "нибудь": 3,
     "жизнь": 3,
@@ -60,24 +59,7 @@
     "реши": 1,
     "шифр": 1
   },
-  "good_examples": [
-    {
-      "context": "е ?\nskland13: 1 вон - 0,061 рубл\nskland13: тысяча уже нормис\nskland13: миллионершей ыла получается\nskland13: на севен элевен\ndondi666: Кимчи научилась квасить?\nskland13: а ына?\nskland13: ким Че ына\ndondi666: Там в рецепте нет говна,это не кипчи пахло",
-      "reply": "@skland13 а ты реально на севен элевен закинулся?"
-    },
-    {
-      "context": "d13: есть продукты а есть блюда\nskland13: а есть кухгя\nwish128: Курица рис\nwish128: Пздц\nskland13: намекни хоть\nskland13: ну блин это мидия или это песто\nskland13: яички барана?\nskland13: я такая же фигня\nskland13: чь?\nskland13: чья\nskland13: полска?",
-      "reply": "@skland13 ты реально в азии живешь?"
-    },
-    {
-      "context": "rlswantobewmelolbtw: орехи у белки зачем украла\nnebarmen03: я думаю смело 5\nemogirlswantobewmelolbtw: прям кормашки за щеками вижу\nemogirlswantobewmelolbtw: ага\nnebarmen03: приятного аппетита\nemogirlswantobewmelolbtw: услышал\nnebarmen03: ахах осуждаю",
-      "reply": "@nebarmen03 ахах, осуждение прокатило"
-    },
-    {
-      "context": "wasesay: Не хочу писать кусок дерева\nwasesay: У меня деменция еще развилась из-за этого\nstlll_young: чичас чичас\nstlll_young: я кс открываю\nwasesay: Я стримлю раз через раз, сейчас не стримлю потому что компуктер дома, а я не дома\nwasesay: wasesaPepe",
-      "reply": "wasesay, пока комп дома подрабатывай"
-    }
-  ],
+  "good_examples": [],
   "manual_lore": [],
   "auto_lore": [],
   "regulars": {

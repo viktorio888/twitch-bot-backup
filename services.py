@@ -75,6 +75,31 @@ ai_client = ai_clients[0]
 def now_str() -> str:
     return datetime.now().strftime("%H:%M:%S")
 
+_OVERRIDES_CACHE = {}
+
+def get_channel_overrides(channel: str) -> dict:
+    """Per-channel overrides из channels/<ch>/overrides.json.
+    Поля: known_chat_bots (list), stop_words_extra (list), profanity_extra (list of regex),
+    streamer_names (list). Кешируется на процесс."""
+    ch = (channel or "").lower()
+    if ch in _OVERRIDES_CACHE:
+        return _OVERRIDES_CACHE[ch]
+    path = os.path.join("/root/twitch-chatter/channels", ch, "overrides.json")
+    data = {}
+    if os.path.exists(path):
+        try:
+            data = json.load(open(path, encoding="utf-8"))
+        except Exception:
+            data = {}
+    res = {
+        "known_chat_bots": [str(x).lower() for x in (data.get("known_chat_bots") or []) if x],
+        "stop_words_extra": [str(x).lower() for x in (data.get("stop_words_extra") or []) if x],
+        "profanity_extra": [str(x) for x in (data.get("profanity_extra") or []) if x],
+        "streamer_names": [str(x) for x in (data.get("streamer_names") or []) if x],
+    }
+    _OVERRIDES_CACHE[ch] = res
+    return res
+
 def get_memory_path(channel: str) -> str:
     d = f"/root/twitch-chatter/channels/{channel.lower()}"
     os.makedirs(d, exist_ok=True)
@@ -108,7 +133,13 @@ LEET_MAP = str.maketrans({
     "0": "о", "1": "и", "3": "е", "4": "а", "6": "б", "@": "а", "$": "s"
 })
 
-RX_SOFT_MAT = re.compile(r"\b(бля\w*|сук\w*|хуй\w*|хуе\w*|пизд\w*|еба\w*|ёба\w*|наху\w*|поху\w*|залуп\w*)\b", re.IGNORECASE)
+RX_SOFT_MAT = re.compile(
+    r"\b(бля\w*|сук\w*|хуй\w*|хуе\w*|хули\w*|хуя\w*|хуё\w*|пизд\w*|еба\w*|ёба\w*|"
+    r"наху\w*|поху\w*|залуп\w*|"
+    r"fuck\w*|shit\w*|bitch\w*|asshole\w*|cunt\w*|dick\w*|"
+    r"бл\*+[яи]|бл\*+ть|х\*+й|п\*+зд|е\*+ать)\b",
+    re.IGNORECASE
+)
 TRASH_CHANNELS = {"bayanist", "mochikooke"}
 
 def contains_tos_banword(text: str) -> bool:
@@ -158,13 +189,32 @@ def check_initial_groq_model() -> str:
     ACTIVE_MODEL = get_prioritized_models()[0]
     return ACTIVE_MODEL
 
+def _parse_retry_after(err_s: str, default_sec: int = COOLDOWN_SEC) -> int:
+    """Разобрать Groq 'try again in Xm Ys' / 'try again in Xs' / 'try again in Xm'. Вернуть секунды."""
+    m = re.search(r"try again in\s+(?:(\d+)\s*m)?\s*(?:(\d+(?:\.\d+)?)\s*s)?", err_s or "", re.IGNORECASE)
+    if m and (m.group(1) or m.group(2)):
+        mins = int(m.group(1) or 0)
+        secs = float(m.group(2) or 0)
+        total = int(mins * 60 + secs)
+        if total > 0:
+            return min(total + 30, 24 * 3600)  # +30с буфер, максимум 24ч
+    return default_sec
+
 def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_penalty: float = 0.5, max_tokens: int = 120) -> str:
     global ACTIVE_MODEL
     last_err = None
     candidates = get_prioritized_models()
     pairs = [(k_i, m) for m in candidates for k_i in range(len(ai_clients))]
     cds0 = _get_cds()
-    pairs.sort(key=lambda x: cds0.get(f"{x[0]}:{x[1]}", 0))
+    now_ts = time.time()
+    # Сортировка по ОСТАВШЕМУСЯ времени cooldown (0 = готова сейчас).
+    # Раньше ключом был абсолютный timestamp: истёкшие модели (большой прошедший ts)
+    # уходили В КОНЕЦ, а модели без записи (default 0) — в начало. После первого же 429
+    # qwen/120b навсегда оказывались позади 20b и не пробовались первыми.
+    def _cd_rem(pair):
+        ts = cds0.get(f"{pair[0]}:{pair[1]}", 0)
+        return max(0.0, ts - now_ts)
+    pairs.sort(key=_cd_rem)
     for k_i, model_name in pairs:
         if time.time() < cds0.get(f"{k_i}:{model_name}", 0):
             continue
@@ -197,13 +247,26 @@ def call_groq_with_fallback(messages: list, temperature: float = 0.9, frequency_
             last_err = e
             err_s = str(e).lower()
             if "429" in err_s or "rate_limit" in err_s:
-                _set_cd(f"{k_i}:{model_name}", time.time() + COOLDOWN_SEC)
+                _wait = _parse_retry_after(err_s)
+                _set_cd(f"{k_i}:{model_name}", time.time() + _wait)
                 continue
             if any(k in err_s for k in ["404", "does not exist", "decommissioned"]):
                 _set_cd(f"{k_i}:{model_name}", time.time() + 86400)
+                print(f"[{now_str()}] [Groq] {model_name} (ключ {k_i}): 404/decommissioned — в кулдаун на 24ч", flush=True)
                 continue
             raise e
-    raise last_err or RuntimeError("Все модели и ключи Groq в кулдауне")
+    if last_err is None:
+        cds = _get_cds()
+        now_t = time.time()
+        rem = []
+        for _k in range(len(ai_clients)):
+            for _m in GROQ_MODELS:
+                _ts = cds.get(f"{_k}:{_m}", 0)
+                if _ts > now_t:
+                    rem.append(int(_ts - now_t))
+        _min_rem = min(rem) if rem else COOLDOWN_SEC
+        raise RuntimeError(f"429 rate_limit: все модели/ключи Groq в кулдауне; try again in {_min_rem}s")
+    raise last_err
 
 async def ensure_valid_chat_token(session: aiohttp.ClientSession) -> str:
     with open(TOKENS_FILE, "r", encoding="utf-8") as f:

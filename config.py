@@ -8,7 +8,14 @@ APP_CLIENT_ID = _SEC["app_client_id"]
 APP_CLIENT_SECRET = _SEC["app_client_secret"]
 GROQ_API_KEY = _SEC["groq_api_key"]
 CHAT_TOKEN_CLIENT_ID = APP_CLIENT_ID
-TARGET_CHANNEL = "snowboy_gameboss"
+TARGET_CHANNEL = "noodle_doodlee"
+
+# Известные чат-боты каналов (их сообщения не считаем за зрителей)
+KNOWN_CHAT_BOTS = {
+    "nightbot", "streamelements", "moobot", "wizebot", "fossabot",
+    "jeetbot",          # погода/курсы валют в molle4ka
+    "chatbot", "botrixoficial", "sery_bot", "wishlistbot",
+}
 
 TOKENS_FILE = "/root/twitch-chatter/tokens.json"
 
@@ -30,7 +37,11 @@ STOP_WORDS = {
     "стрим", "стрима", "стриме", "стриму", "стримом", "стримах",
     "игра", "игры", "игре", "игру", "игрой", "играх", "играть", "играют",
     "сколько", "блин", "конечно", "красиво", "приветик", "приветика",
-    "наступающим", "наступающего"
+    "наступающим", "наступающего",
+    "играл", "играла", "играли", "сказать", "красивее",
+    "ахахахаха", "ахахахахаха",
+    "каком", "городе", "вас", "вам", "девочки", "скажите", "курсе",
+    "сказал", "сказала", "сказали", "говорит", "говорил"
 }
 
 EMOTE_MAP = {

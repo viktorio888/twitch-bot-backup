@@ -64,6 +64,15 @@ from config import (
     MIN_NEW_MSGS, MAX_MSG_AGE_SEC, DEBUG_CONTEXT, STOP_WORDS,
     RX_MENTION, RX_WORDS, RX_MSG_ID, RX_URL, EMOTE_MAP
 )
+try:
+    from config import KNOWN_CHAT_BOTS as _KNOWN_CHAT_BOTS
+except Exception:
+    _KNOWN_CHAT_BOTS = {"nightbot", "streamelements", "moobot", "wizebot"}
+try:
+    from services import get_channel_overrides as _get_channel_overrides
+except Exception:
+    def _get_channel_overrides(ch):
+        return {"known_chat_bots": [], "stop_words_extra": [], "profanity_extra": [], "streamer_names": []}
 
 # === Режим быстрого теста: флаг-файл /tmp/twitch_fast_mode ===
 # Управляется botfast/botnorm в .bashrc. bot.py не редактируется.
@@ -145,6 +154,11 @@ from services import (
     call_groq_with_fallback, ensure_valid_chat_token,
     get_app_access_token, get_stream_info, check_can_chat_on_channel
 )
+try:
+    from services import RX_SOFT_MAT as _RX_PROFANITY
+except Exception:
+    import re as _re
+    _RX_PROFANITY = _re.compile(r"\b(бля\w*|сук\w*|хуй\w*|хуе\w*|пизд\w*|еба\w*|ёба\w*|наху\w*|поху\w*|залуп\w*|хули\w*|хуя\w*)\b", _re.IGNORECASE)
 
 import atexit as _atexit, sys as _sys, signal as _signal
 _CURRENT_BOT = None
@@ -210,6 +224,14 @@ class ContextChatBot(commands.Bot):
         global _CURRENT_BOT
         self.acc = account
         _CURRENT_BOT = self
+        self._overrides = _get_channel_overrides(TARGET_CHANNEL)
+        self._extra_prof_re = None
+        _pe = self._overrides.get("profanity_extra") or []
+        if _pe:
+            try:
+                self._extra_prof_re = re.compile("|".join(f"(?:{p})" for p in _pe), re.IGNORECASE)
+            except Exception:
+                self._extra_prof_re = None
         if is_leader:
             GROUP_STATE['leader_nick'] = account['nick'].lower()
         self.is_leader = is_leader
@@ -225,6 +247,8 @@ class ContextChatBot(commands.Bot):
         self.last_sent_time = None
         self._echo_event = asyncio.Event()
         self._echo_ts = 0.0
+        self._send_lock = asyncio.Lock()
+        self._last_send_ts = 0.0
         self.saved_last_reply = False
         self.new_messages_count = 0
         self.total_sent = 0
@@ -319,7 +343,9 @@ class ContextChatBot(commands.Bot):
         clean_for_slang = RX_MENTION.sub("", RX_URL.sub("", text))
         for w in RX_WORDS.findall(clean_for_slang):
             w_low = w.lower()
-            if w_low not in STOP_WORDS:
+            _stop_all = STOP_WORDS | set(self._overrides.get("stop_words_extra") or [])
+            _extra_prof = bool(self._extra_prof_re and self._extra_prof_re.search(w_low))
+            if w_low not in _stop_all and not _RX_PROFANITY.search(w_low) and not _extra_prof:
                 key = w if w.isupper() else w_low
                 self.memory["slang"][key] = self.memory["slang"].get(key, 0) + 1
 
@@ -360,7 +386,8 @@ class ContextChatBot(commands.Bot):
             return
         author = message.author.name.lower()
         text = message.content.strip()
-        if author in ["nightbot", "streamelements", "moobot", "wizebot"] or text.startswith("!"):
+        _chat_bots = _KNOWN_CHAT_BOTS | {b.lower() for b in (self._overrides.get("known_chat_bots") or [])}
+        if author in _chat_bots or text.startswith("!"):
             return
 
         if author in ALL_BOT_NICKS:
@@ -418,7 +445,8 @@ class ContextChatBot(commands.Bot):
                 continue
             if len(t) < 3:
                 continue
-            if t.lower() in STOP_WORDS:
+            _stop_all = STOP_WORDS | set(self._overrides.get("stop_words_extra") or [])
+            if t.lower() in _stop_all:
                 continue
             if self._is_emote_token(t):
                 continue
@@ -449,6 +477,74 @@ class ContextChatBot(commands.Bot):
             return newly
         if _sync_read_write(_upd):
             print(f"[{now_str()}] [Прокси/Теневой бан] Direct IP помечен shadow-banned — боты без прокси молчат", flush=True)
+
+    def _strip_ages(self, text: str) -> str:
+        return re.sub(r"(?m)^\[\d+[см]\] ", "", text or "")
+
+    _CYR_TO_LAT = str.maketrans({
+        "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y",
+        "х": "x", "к": "k", "м": "m", "т": "t", "в": "b", "н": "h",
+        "А": "A", "Е": "E", "О": "O", "Р": "P", "С": "C", "У": "Y",
+        "Х": "X", "К": "K", "М": "M", "Т": "T", "В": "B", "Н": "H",
+    })
+
+    def _fix_mixed_nick(self, reply: str) -> str:
+        """В @nick заменяем кириллические омоглифы на латинские (Twitch-ники только латиница)."""
+        def repl(m):
+            nick = m.group(1)
+            if re.search(r'[а-яёА-ЯЁ]', nick) and re.search(r'[a-zA-Z]', nick):
+                return "@" + nick.translate(self._CYR_TO_LAT)
+            return m.group(0)
+        return re.sub(r'@([А-Яа-яЁёA-Za-z0-9_]+)', repl, reply)
+
+    def _fact_about_channel(self, fact: str) -> bool:
+        low = (fact or "").lower()
+        markers = {TARGET_CHANNEL.lower()}
+        for n in (self._overrides.get("streamer_names") or []):
+            if n: markers.add(str(n).lower())
+        try:
+            ml = " ".join(self.memory.get("manual_lore", []))
+            for m in re.finditer(r"\b[А-ЯЁA-Z][а-яёa-z]{2,}\b", ml):
+                w = m.group(0).lower()
+                if w not in STOP_WORDS:
+                    markers.add(w)
+        except Exception:
+            pass
+        # авто-имя: слова с заглавной из названия стрима (Сноу, Elden Ring, Mario и т.п.)
+        try:
+            title = getattr(self, "current_title", "") or ""
+            for m in re.finditer(r"\b[А-ЯЁA-Z][а-яёa-z]{2,}\b", title):
+                w = m.group(0).lower()
+                if w not in STOP_WORDS:
+                    markers.add(w)
+        except Exception:
+            pass
+        markers |= {"стрим", "стрима", "стриме", "стример", "стримеру", "стримера",
+                    "геймплей", "трансляц", "канал", "канала", "канале"}
+        for mk in markers:
+            if mk and mk in low:
+                return True
+        return False
+
+    async def _send_chat(self, channel, text: str) -> float:
+        """Отправка с локом и минимальным интервалом 2.5с (защита от Twitch rate limit)."""
+        async with self._send_lock:
+            gap = 2.5 - (time.time() - self._last_send_ts)
+            if gap > 0:
+                await asyncio.sleep(gap)
+            ts = time.time()
+            await channel.send(text[:200])
+            self._last_send_ts = ts
+            return ts
+
+    def _postprocess_reply(self, reply: str) -> str:
+        r = self._fix_mixed_nick(reply or "")
+        r = re.sub(r'@\s+(\w+)', r'@\1', r)
+        r = re.sub(r'^(@\w+)[,:;]\s+', r'\1 ', r)
+        r = re.sub(r'\bчтото\b', 'что-то', r, flags=re.IGNORECASE)
+        r = re.sub(r'\bчето\b', 'чё-то', r, flags=re.IGNORECASE)
+        r = re.sub(r'\bкакто\b', 'как-то', r, flags=re.IGNORECASE)
+        return r
 
     def _validate_reply(self, reply: str) -> bool:
         """False если реплика не годна к отправке (мусор, утечка рассуждений, самоидентификация)."""
@@ -545,7 +641,9 @@ class ContextChatBot(commands.Bot):
                        "саркастическая", "энергичный", "энергичная", "эмоциональный", "эмоциональная",
                        "дружелюбный", "дружелюбная", "весёлый", "веселый", "позитивный", "позитивная",
                        "активный", "активная", "смешной", "добрый", "милый", "спокойный",
-                       "повторяющийся", "реактивный", "лёгкий", "легкий", "ироничный", "юморной"}
+                       "повторяющийся", "реактивный", "лёгкий", "легкий", "ироничный", "юморной",
+                       "поддерживающий", "поддерживающая", "чат", "чата", "чату", "чатом",
+                       "общительный", "общительная", "разговорчивый", "разговорчивая"}
 
     def _ctx_has_bot(self, ctx: str) -> bool:
         low = (ctx or "").lower()
@@ -565,8 +663,9 @@ class ContextChatBot(commands.Bot):
 
     def _lore_tokens(self, text: str) -> set:
         out = set()
+        _stop_all = STOP_WORDS | set(self._overrides.get("stop_words_extra") or [])
         for w in re.findall(r"[а-яёa-z0-9_]{4,}", (text or "").lower()):
-            if w not in STOP_WORDS:
+            if w not in _stop_all:
                 out.add(w)
         return out
 
@@ -574,10 +673,18 @@ class ContextChatBot(commands.Bot):
         return len(self._lore_tokens(fact) & self._lore_tokens(chat_dump)) >= 2
 
     def _viewer_note_too_generic(self, note: str) -> bool:
+        if not re.search(r'[а-яё]', (note or "").lower()):
+            return True  # заметка без кириллицы (англ.) — отсечь
         toks = [t.strip(".,!?;:()\"'").lower() for t in note.split() if t.strip(".,!?;:()\"'")]
         if not toks:
             return True
         if len(toks[-1]) <= 2:
+            return True
+        # склейка слов (техническиориентировано) — токен без пробелов > 18 символов
+        if any(len(t) > 18 for t in toks):
+            return True
+        # одно слово-прилагательное (пессимистичный) — не информативно
+        if len(toks) == 1 and re.search(r'(ый|ий|ая|ое|ые|ые|ой|ый)$', toks[0]):
             return True
         gen = sum(1 for t in toks if t in self._GENERIC_VIEWER)
         return gen >= max(1, len(toks) - 1)
@@ -613,6 +720,7 @@ class ContextChatBot(commands.Bot):
             if (fact and "нет" not in low[:6] and 10 < len(fact) < 140
                     and not low.startswith(("в чате", "чат ", "зрители", "зритель "))
                     and "обсуждали" not in low
+                    and self._fact_about_channel(fact)
                     and self._lore_grounded(fact, chat_dump)):
                 self.memory["auto_lore"] = (self.memory.get("auto_lore", []) + [fact])[-3:]
                 auts = [m.split(":", 1)[0].strip().lower() for m in self.lore_buffer if ":" in m]
@@ -654,7 +762,7 @@ class ContextChatBot(commands.Bot):
         if best_ex:
             parts = []
             for x in best_ex:
-                ctx = (x.get("context") or "").replace("\n", " ")[:60]
+                ctx = self._strip_ages(x.get("context") or "").replace("\n", " ")[:60]
                 if ctx:
                     parts.append(f"на «{ctx}» → «{x['reply']}»")
                 else:
@@ -726,6 +834,7 @@ class ContextChatBot(commands.Bot):
             )
             if clean:
                 clean = self.extract_thought_and_reply(clean)
+                clean = self._postprocess_reply(clean)
                 # Эмуляция скорости печати (~8-12 символов в секунду)
                 typing_delay = min(24.0, max(7.0, len(clean) * random.uniform(0.24, 0.36)))
                 await asyncio.sleep(typing_delay)
@@ -739,9 +848,8 @@ class ContextChatBot(commands.Bot):
                         print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) Отбросил ответ @{user}: {clean[:80]!r}\033[0m", flush=True)
                     return
                 reply = f"@{user} {clean}"
-                send_ts = datetime.now().timestamp()
                 self._echo_event.clear()
-                await channel.send(reply[:200])
+                send_ts = await self._send_chat(channel, reply[:200])
                 try:
                     await asyncio.wait_for(self._echo_event.wait(), timeout=3.0)
                     delivered = True
@@ -915,6 +1023,7 @@ class ContextChatBot(commands.Bot):
                 )
                 if reply:
                     reply = self.extract_thought_and_reply(reply)
+                    reply = self._postprocess_reply(reply)
                     reply = re.sub(r"^(@\w+)[,:\s]+\1\b", r"\1", reply, flags=re.IGNORECASE)
                     reply = " ".join(reply.split())
                 if reply and not self._validate_reply(reply):
@@ -925,9 +1034,8 @@ class ContextChatBot(commands.Bot):
                     await asyncio.sleep(random.uniform(3.5, 6.0) + min(15.0, len(reply) * random.uniform(0.20, 0.30)))
                     if not self.is_live or self.is_banned:
                         continue
-                    send_ts = datetime.now().timestamp()
                     self._echo_event.clear()
-                    await channel.send(reply[:200])
+                    send_ts = await self._send_chat(channel, reply[:200])
                     try:
                         await asyncio.wait_for(self._echo_event.wait(), timeout=3.0)
                         delivered = True
@@ -945,9 +1053,9 @@ class ContextChatBot(commands.Bot):
                     else:
                         self.last_bot_message = reply
                         self.recent_bot_replies.append(reply)
-                        self.last_sent_record = (send_ts, context_text, reply)
+                        self.last_sent_record = (send_ts, self._strip_ages(context_text), reply)
                         GROUP_STATE['recent_phrases'].append(reply)
-                        self.last_prompt_context = context_text
+                        self.last_prompt_context = self._strip_ages(context_text)
                         self.last_sent_time = datetime.now()
                         self.saved_last_reply = False
                         self.new_messages_count = 0

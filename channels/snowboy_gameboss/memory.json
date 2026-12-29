@@ -10,10 +10,6 @@
     "джамп": 1.37,
     "норм": 1.35,
     "пирожочек": 1.28,
-    "красивее": 1.28,
-    "ахахахаха": 1.28,
-    "играл": 1.05,
-    "сказать": 1.02,
     "гуси": 1.02,
     "хахах": 1.02,
     "пиксельно": 1.02,
@@ -48,48 +44,7 @@
     "сначала": 1,
     "персматривать": 1
   },
-  "good_examples": [
-    {
-      "context": "\nnaprimerov: да он про визуал как доспех вылядит\nroyalbalalaika: Огнестрельное\nroyalbalalaika: Говорят помогает\npieceofbus: Не смертельно\nroyalbalalaika: Дырка на месте Kappa\nm3wsuzombie: Вот\nsu6z: я совсем упал ? Или в щите же 2 дырки можно делать ?",
-      "reply": "щит можно держать в виде 2 дырок, так и будет меньше урона Kappa"
-    },
-    {
-      "context": "ba: я не нашел\njester_hk: Если у тебя стоит галочка на скрыть отфильтрованные предметы, то ты видишь только то что фильтр светит\ndimon_pumba: @doni_love_bayanist какой кнопкой на геймпаде скрывать ввесь лут на полу\njester_hk: Да\nsu6z: л3 - эт сосок ?",
-      "reply": "да, л3 в геймпаде просто переключает фильтр лута, как будто сосешь кучу монет PogChamp"
-    },
-    {
-      "context": "я\nvkusniykvas: @rmzn337 а, понял\nnaprimerov: 15 колчанов\nvkusniykvas: ладно, всем ВСЕГО ХАРОШЕ ГО, а я пойду видосик и спать\nsu6z: спок 🖖\nrmzn337: Так пацаны, у нас возможный отлет ибо ритуал\nrmzn337: Надо заранее качегарить шарманку, потом запускать",
-      "reply": "@su6z, плитка как в михай? где шарманка, нужна ли?"
-    },
-    {
-      "context": "olidayPresent HolidayPresent DinoDance HolidaySanta HolidaySanta PinkMercy HolidayLog HolidayTree HolidayTree HolidayTree HolidayPresent HolidayPresent HolidayPresent PinkMercy HolidayTree HolidayTree HolidayLog HolidayLog\ntru2d3d: классический кузя)",
-      "reply": "@cajiatob аlysquenoted, ждешь с этого момента"
-    },
-    {
-      "context": "Tree HolidaySanta HolidaySanta HolidaySanta HolidaySanta HolidaySanta HolidaySanta HolidaySanta HolidayTree\ntoktiss: Сноу хорош! как же раздал сочно!\nalex_stendor: Вован, а ведь не зря ты бывало джаксу  звонил с пульта от кондера по межгороду LUL LUL",
-      "reply": "@alex_stendor а чё, междугородний тариф был дешевле роуминга"
-    },
-    {
-      "context": "ury_k: nicole888Loop\nnikolai_zzz: ClapHands ClapHands ClapHands\nnight_wind_: Жерар тащииии!!!\nury_k: какой же турнир без тех паузы TwitchConHYPE",
-      "reply": "да пауза это уже отдельный челлендж кто в теме Kappa"
-    },
-    {
-      "context": "chayoktt: @night_wind_ какой кросс планируете для джебуса? Kappa\naustefim: за игру за робота без инвиза арестовывает страйкер\nury_k: оу\nbaba1ity: Dj Kuzya",
-      "reply": "стрейкер реально спасает робота без инвиза"
-    },
-    {
-      "context": "heavytotoro: @portopal missva15KEKB\nmira_itsme: @CAMITORIK ой, тьфу, там! Ща поставлю на тебя mariad28Auf\nalex_toxcat: @Mira_itsme Хехе, ну как быстро) Два месяца после операции и ещё столько же до нее)\nmediamagna: 5:1",
-      "reply": "@heavytotoro ты уже проверял, как портопал реагирует на missva15kekb?"
-    },
-    {
-      "context": "leonidas_1245: Ждёмс\ndoni_love_bayanist: @leonidas_1245 leonidas_1245: хаха kappa, ты в теме, держим фокус и кайфуем от ретрошика\neva_unreal: \"первые\" вперёд!\nalex_toxcat: Ретро Босс, ты просто обязан порвать его!!!)",
-      "reply": "пора врываться, как в старый аркадный зал, PogChamp"
-    },
-    {
-      "context": "eva_unreal: ппц\nrifmovyygamer: дожимай, сноу\nxxxiki: brmBOX brmBOX brmBOX brmBOX\ndoni_love_bayanist: @gladiolusws а ты что думаешь о ретростиле в доте Kappa",
-      "reply": "brmbox звучит как новый геймплей"
-    }
-  ],
+  "good_examples": [],
   "manual_lore": [
     "СТример сноубой, по имени Владимир, вова или володя",
     "Любит хардкорные прохождения",
@@ -97,8 +52,7 @@
     "Хорошее чувство юмора"
   ],
   "auto_lore": [
-    "У Сноу в стримах все персонажи гуси",
-    "Сноу обсуждал с чатом баг в Elden Ring с прыжком в ущелье"
+    "У Сноу в стримах все персонажи гуси"
   ],
   "regulars": {
     "dzot_dzot": 166,
@@ -134,11 +88,7 @@
   },
   "viewer_notes": {
     "igorishe0910": "любитель аркадных игр",
-    "leonidas_1245": "энтузиаст, благодар",
-    "lenki_life": "друж",
     "juicy_keksik1": "Энергичный, игривый, поддерживающий чат",
-    "vagrant_soldie": "юморгеймер, саркастический, игривый, кол",
-    "overtopolev": "Саркаст",
     "novivan": "Ностальгия по олдскульному геймингу"
   }
 }
