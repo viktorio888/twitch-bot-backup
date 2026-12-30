@@ -241,13 +241,17 @@ class ContextChatBot(commands.Bot):
         self.style_memory = load_bot_style(TARGET_CHANNEL, account["nick"])
         self._clean_good_examples()
         self.chat_history = deque(maxlen=CONTEXT_SIZE)
-        self.recent_bot_replies = deque(maxlen=10)
+        self.recent_bot_replies = deque(maxlen=25)
+        self._user_reply_ts = {}
+        self._recent_anchor_sigs = deque(maxlen=12)
         self.last_bot_message = ""
         self.last_prompt_context = ""
         self.last_sent_time = None
         self._echo_event = asyncio.Event()
         self._echo_ts = 0.0
         self._send_lock = asyncio.Lock()
+        self._last_msg_rx = time.time()
+        self._stale_warned_ts = 0.0
         self._last_send_ts = 0.0
         self.saved_last_reply = False
         self.new_messages_count = 0
@@ -278,6 +282,9 @@ class ContextChatBot(commands.Bot):
         sn = (self.nick or self.acc["nick"])[:10]
         print(f"\033[90m[{now_str()}]\033[0m \033[96m+ {self.nick} ({self.role_name}) @{TARGET_CHANNEL}\033[0m", flush=True)
         self.loop.create_task(self.chatter_loop())
+
+    async def event_disconnect(self):
+        print(f"[{now_str()}] [Связь] {self.nick}: TwitchIO disconnect", flush=True)
 
     async def event_raw_notice(self, data: str):
         m = RX_MSG_ID.search(data)
@@ -374,6 +381,19 @@ class ContextChatBot(commands.Bot):
         self.last_sent_record = None  # (ts, context_str, reply_str)
 
     async def event_message(self, message):
+        self._last_msg_rx = time.time()
+        try:
+            _nk_rx = (self.nick or self.acc["nick"]).lower()
+            def _rst_stale(d):
+                m = d.get("chat_stale") or {}
+                if m.get(_nk_rx):
+                    m.pop(_nk_rx, None)
+                    d["chat_stale"] = m
+                    return True
+                return False
+            _sync_read_write(_rst_stale)
+        except Exception:
+            pass
         me = (self.nick or self.acc['nick']).lower()
         if not GROUP_STATE['leader_nick']:
             GROUP_STATE['leader_nick'] = me
@@ -497,33 +517,54 @@ class ContextChatBot(commands.Bot):
             return m.group(0)
         return re.sub(r'@([А-Яа-яЁёA-Za-z0-9_]+)', repl, reply)
 
-    def _fact_about_channel(self, fact: str) -> bool:
+    def _fact_has_viewer_nick(self, fact: str) -> bool:
+        """True, если факт содержит ник зрителя (из lore_buffer или regulars)."""
         low = (fact or "").lower()
-        markers = {TARGET_CHANNEL.lower()}
-        for n in (self._overrides.get("streamer_names") or []):
-            if n: markers.add(str(n).lower())
+        viewer_nicks = set()
+        for m in self.lore_buffer:
+            if ":" in m:
+                n = m.split(":", 1)[0].strip().lower()
+                if n and n not in ALL_BOT_NICKS and n != TARGET_CHANNEL.lower():
+                    viewer_nicks.add(n)
+        for n in (self.memory.get("regulars") or {}).keys():
+            if n and n.lower() not in ALL_BOT_NICKS and n.lower() != TARGET_CHANNEL.lower():
+                viewer_nicks.add(n.lower())
+        for n in viewer_nicks:
+            if len(n) < 2:
+                continue
+            if re.search(r'(?<!\w)@?' + re.escape(n) + r'(?!\w)', low):
+                return True
+        return False
+
+    def _fact_about_channel(self, fact: str) -> bool:
+        """Факт должен упоминать стримера/канал (имя собственное из manual_lore или TARGET_CHANNEL).
+        Голое слово «стрим» больше не считается достаточным — иначе в auto_lore
+        лезут шутки зрителей вида «последний стрим был у Джона Леннона»."""
+        low = (fact or "").lower()
+        proper_names = {TARGET_CHANNEL.lower()}
         try:
             ml = " ".join(self.memory.get("manual_lore", []))
             for m in re.finditer(r"\b[А-ЯЁA-Z][а-яёa-z]{2,}\b", ml):
                 w = m.group(0).lower()
                 if w not in STOP_WORDS:
-                    markers.add(w)
+                    proper_names.add(w)
+            # также streamer_names из per-channel overrides
+            for n in (self._overrides.get("streamer_names") or []):
+                if n:
+                    proper_names.add(str(n).lower())
         except Exception:
             pass
-        # авто-имя: слова с заглавной из названия стрима (Сноу, Elden Ring, Mario и т.п.)
-        try:
-            title = getattr(self, "current_title", "") or ""
-            for m in re.finditer(r"\b[А-ЯЁA-Z][а-яёa-z]{2,}\b", title):
-                w = m.group(0).lower()
-                if w not in STOP_WORDS:
-                    markers.add(w)
-        except Exception:
-            pass
-        markers |= {"стрим", "стрима", "стриме", "стример", "стримеру", "стримера",
-                    "геймплей", "трансляц", "канал", "канала", "канале"}
-        for mk in markers:
-            if mk and mk in low:
+        # 1) имя собственное (стример/канал) — достаточно
+        for pn in proper_names:
+            if pn and len(pn) >= 3 and pn in low:
                 return True
+        # 2) без имён собственных — допускаем только если факт явно про канал/стрим
+        #    и НЕ выглядит как шутка про стороннее («стрим был у X»)
+        if any(k in low for k in ("наш канал", "на канале", "стример", "на стриме")):
+            # отсекаем «последний стрим ... у <кого-то>»
+            if re.search(r"стрим[^.]{0,40}\bу\s+[а-яёa-z]", low):
+                return False
+            return True
         return False
 
     async def _send_chat(self, channel, text: str) -> float:
@@ -539,12 +580,102 @@ class ContextChatBot(commands.Bot):
 
     def _postprocess_reply(self, reply: str) -> str:
         r = self._fix_mixed_nick(reply or "")
+        r = self._fix_known_nick(r)
         r = re.sub(r'@\s+(\w+)', r'@\1', r)
         r = re.sub(r'^(@\w+)[,:;]\s+', r'\1 ', r)
         r = re.sub(r'\bчтото\b', 'что-то', r, flags=re.IGNORECASE)
         r = re.sub(r'\bчето\b', 'чё-то', r, flags=re.IGNORECASE)
         r = re.sub(r'\bкакто\b', 'как-то', r, flags=re.IGNORECASE)
         return r
+
+    def _user_reply_allowed(self, user: str, window: float = 300.0, limit: int = 2) -> bool:
+        u = (user or "").lower().strip()
+        if not u:
+            return True
+        now = time.time()
+        lst = [t for t in self._user_reply_ts.get(u, []) if now - t < window]
+        self._user_reply_ts[u] = lst
+        return len(lst) < limit
+
+    def _mark_user_replied(self, user: str):
+        u = (user or "").lower().strip()
+        if not u:
+            return
+        self._user_reply_ts.setdefault(u, []).append(time.time())
+
+    def _anchor_sig(self, msg: str) -> str:
+        return (msg or "").strip().lower()[:140]
+
+    def _get_shared_replies(self):
+        try:
+            return _sync_read_write(lambda d: list(d.get("recent_bot_replies_shared", [])))
+        except Exception:
+            return []
+
+    def _add_shared_reply(self, nick: str, text: str):
+        def _upd(d):
+            arr = d.get("recent_bot_replies_shared") or []
+            arr.append({"ts": time.time(), "nick": nick, "text": text})
+            d["recent_bot_replies_shared"] = arr[-30:]
+            return True
+        try:
+            _sync_read_write(_upd)
+        except Exception:
+            pass
+
+    def _is_repeat_shared(self, text: str) -> bool:
+        try:
+            sh = self._get_shared_replies()
+        except Exception:
+            return False
+        now_t = time.time()
+        tt = {w.lower() for w in re.findall(r"[а-яёa-z0-9_]{3,}", (text or "").lower()) if w.lower() not in STOP_WORDS}
+        if not tt:
+            return False
+        for item in reversed(sh[-15:]):
+            if now_t - item.get("ts", 0) > 1800:
+                continue
+            ot = {w.lower() for w in re.findall(r"[а-яёa-z0-9_]{3,}", (item.get("text") or "").lower()) if w.lower() not in STOP_WORDS}
+            if not ot:
+                continue
+            if len(tt & ot) / max(1, min(len(tt), len(ot))) >= 0.6:
+                return True
+        return False
+
+    _CYR_TRANSLIT = str.maketrans({
+        "а":"a","б":"b","в":"v","г":"g","д":"d","е":"e","ё":"e","ж":"zh","з":"z","и":"i",
+        "й":"y","к":"k","л":"l","м":"m","н":"n","о":"o","п":"p","р":"r","с":"s","т":"t",
+        "у":"u","ф":"f","х":"h","ц":"c","ч":"ch","ш":"sh","щ":"sch","ы":"y","э":"e","ю":"yu","я":"ya",
+        "А":"A","Б":"B","В":"V","Г":"G","Д":"D","Е":"E","Ё":"E","Ж":"Zh","З":"Z","И":"I",
+        "Й":"Y","К":"K","Л":"L","М":"M","Н":"N","О":"O","П":"P","Р":"R","С":"S","Т":"T",
+        "У":"U","Ф":"F","Х":"H","Ц":"C","Ч":"Ch","Ш":"Sh","Щ":"Sch","Ы":"Y","Э":"E","Ю":"Yu","Я":"Ya"
+    })
+
+    def _fix_known_nick(self, reply: str) -> str:
+        known = {}
+        try:
+            for line in list(self.chat_history)[-100:]:
+                if ":" in line:
+                    n = line.split(":", 1)[0].strip()
+                    if n and n.lower() not in ALL_BOT_NICKS:
+                        known.setdefault(n.lower(), n)
+            for n in (self.memory.get("regulars") or {}).keys():
+                if n and n.lower() not in ALL_BOT_NICKS:
+                    known.setdefault(n.lower(), n)
+        except Exception:
+            pass
+        if not known:
+            return reply or ""
+        def _repl(m):
+            tok = m.group(1)
+            low = tok.lower()
+            if low in known:
+                return "@" + known[low]
+            tr = tok.translate(self._CYR_TRANSLIT).lower()
+            if tr in known:
+                return "@" + known[tr]
+            return m.group(0)
+        return re.sub(r"@([А-Яа-яЁёA-Za-z0-9_]+)", _repl, reply or "")
 
     def _validate_reply(self, reply: str) -> bool:
         """False если реплика не годна к отправке (мусор, утечка рассуждений, самоидентификация)."""
@@ -600,7 +731,13 @@ class ContextChatBot(commands.Bot):
         anchor = ""
         if scored:
             scored.sort(key=lambda x: x[0], reverse=True)
-            anchor = scored[0][1]
+            now_t = time.time()
+            recent = {sig for ts, sig in self._recent_anchor_sigs if now_t - ts < 180.0}
+            for _sc, _m in scored:
+                if self._anchor_sig(_m) in recent:
+                    continue
+                anchor = _m
+                break
 
         # 2. Живой ритм длины реплики (чередование коротких реакций и обычных фраз)
         r = random.random()
@@ -669,6 +806,19 @@ class ContextChatBot(commands.Bot):
                 out.add(w)
         return out
 
+    def _fact_duplicate(self, fact: str) -> bool:
+        def toks(t):
+            return {w.lower() for w in re.findall(r"[а-яёa-z0-9_]{4,}", (t or "").lower()) if w.lower() not in STOP_WORDS}
+        ft = toks(fact)
+        if not ft:
+            return False
+        olds = list(self.memory.get("auto_lore") or []) + list(self.memory.get("manual_lore") or [])
+        for old in olds:
+            ot = toks(old)
+            if ot and len(ft & ot) / max(1, min(len(ft), len(ot))) >= 0.6:
+                return True
+        return False
+
     def _lore_grounded(self, fact: str, chat_dump: str) -> bool:
         return len(self._lore_tokens(fact) & self._lore_tokens(chat_dump)) >= 2
 
@@ -711,7 +861,7 @@ class ContextChatBot(commands.Bot):
             "Задача: найди ОДИН конкретный реальный факт, локальный мем или тему стрима, которые ПРЯМО УПОМИНАЛИСЬ зрителями в сообщениях выше "
             "и которых ещё нет в списке известных фактов. Строго запрещено выдумывать или домысливать то, чего не было в чате. "
             "Не пиши обобщений вроде «в чате обсуждали…» или «зрители говорили…» — только конкретный факт (имя, событие, игра, мем) с теми же словами, что в чате. "
-            "Напиши факт ОДНИМ очень коротким предложением (не длиннее 12-15 слов) по-русски. Если в чате не было ничего нового и конкретного — ответь строго словом: НЕТ"
+            "Напиши факт ОДНИМ очень коротким предложением (не длиннее 12-15 слов) по-русски. Не пиши сиюминутные мнения и шутки чата (кто на кого похож, кто что начал) — только устойчивые факты о стримере, канале, играх и мемах. Если в чате не было ничего нового и конкретного — ответь строго словом: НЕТ"
         )
         try:
             fact = await asyncio.to_thread(call_groq_with_fallback, [{"role": "user", "content": prompt}], 0.2, 0.0, 900)
@@ -720,7 +870,9 @@ class ContextChatBot(commands.Bot):
             if (fact and "нет" not in low[:6] and 10 < len(fact) < 140
                     and not low.startswith(("в чате", "чат ", "зрители", "зритель "))
                     and "обсуждали" not in low
+                    and not self._fact_has_viewer_nick(fact)
                     and self._fact_about_channel(fact)
+                    and not self._fact_duplicate(fact)
                     and self._lore_grounded(fact, chat_dump)):
                 self.memory["auto_lore"] = (self.memory.get("auto_lore", []) + [fact])[-3:]
                 auts = [m.split(":", 1)[0].strip().lower() for m in self.lore_buffer if ":" in m]
@@ -770,10 +922,21 @@ class ContextChatBot(commands.Bot):
             ex_hint = f" Примеры твоих удачных реакций (используй только как тон, не копируй дословно): {' | '.join(parts)}."
         slang_hint = f" Словечки чата: {', '.join(top_words)}." if top_words else ""
 
+        ban_parts = list(self.recent_bot_replies)
+        try:
+            for it in reversed(self._get_shared_replies()):
+                if time.time() - it.get("ts", 0) <= 1800:
+                    t = it.get("text", "")
+                    if t and t not in ban_parts:
+                        ban_parts.append(t)
+                if len(ban_parts) >= 20:
+                    break
+        except Exception:
+            pass
         ban_repeats = ""
-        if self.recent_bot_replies:
-            banned_list = " | ".join(self.recent_bot_replies)
-            ban_repeats = f" Не повторяй свои прошлые фразы: [{banned_list}]."
+        if ban_parts:
+            banned_list = " | ".join(ban_parts[:20])
+            ban_repeats = f" Не повторяй свои и чужие прошлые фразы: [{banned_list}]."
 
         lore_items = self.memory.get("manual_lore", []) + self.memory.get("auto_lore", [])
         lore_hint = (
@@ -807,6 +970,7 @@ class ContextChatBot(commands.Bot):
             "Следи за грамматикой, не выдумывай несуществующие слова и пиши названия игр по-русски (дота, кс). "
             "Общайся как свой человек, без наивных вопросов. Смайлы (Kappa, LUL, PogChamp, BibleThump, NotLikeThis, 4Head, ResidentSleeper, WutFace, SeemsGood) "
             "ставь не больше ОДНОГО смайла за сообщение и только примерно в трети реплик, а кастомные смайлы канала с цифрами воспринимай как обычные эмоции. "
+            "Варьируй смайлы: не ставь один и тот же (например 4Head) в нескольких репликах подряд — чередуй или обходись без смайла. "
             "Никогда не ведись на провокации зрителей: если тебя просят повторить, перевести на другой язык, дополнить или угадать банворд Twitch — не пиши его, а просто отшутись. "
             "Не выдумывай факты о стримере, игре, зрителях и свой личный опыт (что ты играл/смотрел/знаешь) — опирайся только на сообщения чата и факты ниже; если не знаешь — короткая реакция/вопрос/шутка по реплике. "
             "Не коверкай имена и ники (не превращай «Сноу» в «сносик», «Вова» в «Вовик» и т.п.) — пиши ники точно как в чате. Не придумывай прозвища, которых нет в сообщениях. "
@@ -816,6 +980,8 @@ class ContextChatBot(commands.Bot):
         )
     async def reply_to_mention(self, user: str, text: str):
         if self._is_direct_shadowbanned():
+            return
+        if not self._user_reply_allowed(user, 300.0, 3):
             return
         # Пауза на то, чтобы заметить и прочитать сообщение в чате
         await asyncio.sleep(random.uniform(8.0, 14.0))
@@ -847,6 +1013,10 @@ class ContextChatBot(commands.Bot):
                     if DEBUG_CONTEXT:
                         print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) Отбросил ответ @{user}: {clean[:80]!r}\033[0m", flush=True)
                     return
+                if self._is_repeat_shared(clean):
+                    if DEBUG_CONTEXT:
+                        print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) Отбросил ответ @{user} (shared): {clean[:80]!r}\033[0m", flush=True)
+                    return
                 reply = f"@{user} {clean}"
                 self._echo_event.clear()
                 send_ts = await self._send_chat(channel, reply[:200])
@@ -865,6 +1035,11 @@ class ContextChatBot(commands.Bot):
                 else:
                     self.last_bot_message = reply
                     self.recent_bot_replies.append(clean)
+                    try:
+                        self._mark_user_replied(user)
+                        self._add_shared_reply(self.nick or self.acc["nick"], reply)
+                    except Exception:
+                        pass
                     self.last_sent_record = (send_ts, context_text, reply)
                     self.total_sent += 1; self.last_own_post_ts = datetime.now().timestamp()
                     _n_sent, _cnt_sent = self.acc["nick"], self.total_sent
@@ -893,6 +1068,38 @@ class ContextChatBot(commands.Bot):
 
         while self.is_live and not self.is_banned:
             await asyncio.sleep(5)
+            try:
+                _shared_chat_ts = _sync_read_write(lambda d: d.get("last_chat_ts", 0.0))
+            except Exception:
+                _shared_chat_ts = 0.0
+            now_w = time.time()
+            if (_shared_chat_ts and (now_w - _shared_chat_ts) < 90
+                    and (now_w - self._last_msg_rx) > 150 and not self.is_banned):
+                if now_w - self._stale_warned_ts > 60:
+                    self._stale_warned_ts = now_w
+                    print(f"[{now_str()}] [Связь] {self.nick}: не вижу чат {int(now_w - self._last_msg_rx)}с, хотя лидер получает. Закрываю соединение.", flush=True)
+                _nk = (self.nick or self.acc["nick"]).lower()
+                def _inc_stale(d):
+                    m = d.setdefault("chat_stale", {})
+                    m[_nk] = int(m.get(_nk, 0)) + 1
+                    return m[_nk]
+                _cnt = _sync_read_write(_inc_stale) or 0
+                if _cnt >= 3:
+                    print(f"[{now_str()}] [Связь] {self.nick}: 3 раза не вижу чат — помечаю мёртвым до botrestart (вероятно бан аккаунта).", flush=True)
+                    self.is_banned = True
+                    try:
+                        _check_proc_leader(_nk, True)
+                        if self.is_leader:
+                            GROUP_STATE['leader_nick'] = ''
+                    except Exception:
+                        pass
+                else:
+                    self.is_live = False
+                try:
+                    self.loop.create_task(self.close())
+                except Exception:
+                    pass
+                return
             if not self.is_live or self.is_banned:
                 continue
 
@@ -973,8 +1180,10 @@ class ContextChatBot(commands.Bot):
                     if author_name.lower() != bot_nick_low and author_name.lower() not in ALL_BOT_NICKS and author_name not in recent_authors:
                         recent_authors.append(author_name)
 
-            if recent_authors and random.random() < 0.30:
-                target_user = random.choice(recent_authors)
+            _allowed_authors = [a for a in recent_authors if self._user_reply_allowed(a, 300.0, 1)]
+            target_user = random.choice(_allowed_authors) if (_allowed_authors and random.random() < 0.30) else None
+            anchor_msg = ""
+            if target_user:
                 prompt = (
                     f"Последние сообщения чата:\n{context_text}\n\n"
                     f"Обратись лично к зрителю @{target_user} (начни фразу с @{target_user}) и напиши ему "
@@ -1030,6 +1239,10 @@ class ContextChatBot(commands.Bot):
                     if DEBUG_CONTEXT:
                         print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) Отбросил реплику: {reply[:80]!r}\033[0m", flush=True)
                     reply = ""
+                if reply and self._is_repeat_shared(reply):
+                    if DEBUG_CONTEXT:
+                        print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) Отбросил повтор (shared): {reply[:80]!r}\033[0m", flush=True)
+                    reply = ""
                 if reply and reply.lower() not in [r.lower() for r in self.recent_bot_replies]:
                     await asyncio.sleep(random.uniform(3.5, 6.0) + min(15.0, len(reply) * random.uniform(0.20, 0.30)))
                     if not self.is_live or self.is_banned:
@@ -1053,6 +1266,14 @@ class ContextChatBot(commands.Bot):
                     else:
                         self.last_bot_message = reply
                         self.recent_bot_replies.append(reply)
+                        try:
+                            if target_user:
+                                self._mark_user_replied(target_user)
+                            self._add_shared_reply(self.nick or self.acc["nick"], reply)
+                            if anchor_msg:
+                                self._recent_anchor_sigs.append((time.time(), self._anchor_sig(anchor_msg)))
+                        except Exception:
+                            pass
                         self.last_sent_record = (send_ts, self._strip_ages(context_text), reply)
                         GROUP_STATE['recent_phrases'].append(reply)
                         self.last_prompt_context = self._strip_ages(context_text)
@@ -1148,6 +1369,10 @@ async def main():
                 if b_obj.is_banned:
                     banned_nicks[(TARGET_CHANNEL.lower(), nick.lower())] = True
                     active_bots.pop(nick, None)
+                    try:
+                        _check_proc_leader(nick.lower(), True)
+                    except Exception:
+                        pass
                 elif b_task.done():
                     print(f"[{now_str()}] [Монитор] Бот {nick} отключился, перезапускаю...", flush=True)
                     active_bots.pop(nick, None)
