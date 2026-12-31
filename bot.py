@@ -244,6 +244,7 @@ class ContextChatBot(commands.Bot):
         self.recent_bot_replies = deque(maxlen=25)
         self._user_reply_ts = {}
         self._recent_anchor_sigs = deque(maxlen=12)
+        self._skip_anchors = {}
         self.last_bot_message = ""
         self.last_prompt_context = ""
         self.last_sent_time = None
@@ -623,22 +624,92 @@ class ContextChatBot(commands.Bot):
         except Exception:
             pass
 
+    def _is_anchor_skipped(self, sig: str) -> bool:
+        exp = self._skip_anchors.get(sig, 0)
+        if exp > time.time():
+            return True
+        if exp:
+            self._skip_anchors.pop(sig, None)
+        return False
+
+    def _skip_anchor(self, sig: str, ttl: float = 300.0):
+        if sig:
+            self._skip_anchors[sig] = time.time() + ttl
+            if DEBUG_CONTEXT:
+                print(f"\033[90m[{now_str()}]\033[0m \033[90m[{self.nick}] _skip_anchor: {sig[:60]!r} (ttl={ttl}) → всего в skip: {len(self._skip_anchors)}\033[0m", flush=True)
+
+    def _release_anchor(self, sig: str):
+        """Снимаем резервацию, если владелец — этот бот."""
+        if not sig:
+            return
+        my_nick = (self.nick or self.acc["nick"]).lower()
+        def _upd(d):
+            ar = d.get("anchor_reserved") or {}
+            cur = ar.get(sig)
+            if isinstance(cur, (list, tuple)) and len(cur) >= 2:
+                if str(cur[1]).lower() == my_nick:
+                    ar.pop(sig, None)
+                    d["anchor_reserved"] = ar
+                    return True
+            return False
+        try:
+            _sync_read_write(_upd)
+        except Exception:
+            pass
+
+    def _reserve_anchor(self, sig: str, ttl: float = 45.0) -> bool:
+        """True, если якорь свободен ИЛИ зарезервирован мной. False — занят другим ботом."""
+        if not sig:
+            return True
+        my_nick = (self.nick or self.acc["nick"]).lower()
+        def _upd(d):
+            now_t = time.time()
+            raw = d.get("anchor_reserved") or {}
+            ar = {}
+            for k, v in raw.items():
+                if isinstance(v, (list, tuple)) and len(v) >= 2:
+                    ar[k] = [float(v[0]), str(v[1])]
+                elif isinstance(v, (int, float)):
+                    ar[k] = [float(v), ""]
+            ar = {k: v for k, v in ar.items() if v[0] > now_t}
+            cur = ar.get(sig)
+            if cur and cur[1] and cur[1] != my_nick:
+                d["anchor_reserved"] = ar
+                return False
+            ar[sig] = [now_t + ttl, my_nick]
+            d["anchor_reserved"] = ar
+            return True
+        try:
+            return bool(_sync_read_write(_upd))
+        except Exception:
+            return True
+
     def _is_repeat_shared(self, text: str) -> bool:
+        def _norm(t):
+            t = re.sub(r"[^\w\sёЁ]", " ", (t or "").lower())
+            return re.sub(r"\s+", " ", t).strip()
+        def _toks(t):
+            return {w for w in _norm(t).split() if len(w) >= 3 and w not in STOP_WORDS}
+        nt = _norm(text)
+        if not nt:
+            return False
+        tt = _toks(text)
         try:
             sh = self._get_shared_replies()
         except Exception:
             return False
         now_t = time.time()
-        tt = {w.lower() for w in re.findall(r"[а-яёa-z0-9_]{3,}", (text or "").lower()) if w.lower() not in STOP_WORDS}
-        if not tt:
-            return False
-        for item in reversed(sh[-15:]):
-            if now_t - item.get("ts", 0) > 1800:
+        for item in reversed(sh[-12:]):
+            if now_t - item.get("ts", 0) > 900:
                 continue
-            ot = {w.lower() for w in re.findall(r"[а-яёa-z0-9_]{3,}", (item.get("text") or "").lower()) if w.lower() not in STOP_WORDS}
-            if not ot:
+            ot = _norm(item.get("text") or "")
+            if ot and ot == nt:
+                return True
+            otoks = _toks(item.get("text") or "")
+            if not tt or not otoks:
                 continue
-            if len(tt & ot) / max(1, min(len(tt), len(ot))) >= 0.6:
+            inter = tt & otoks
+            if len(inter) >= 3 and len(inter) / len(tt | otoks) >= 0.7:
                 return True
         return False
 
@@ -701,15 +772,19 @@ class ContextChatBot(commands.Bot):
             return False
         return True
 
-    def pick_anchor_and_rhythm(self, fresh_msgs: list[str]) -> tuple[str, str]:
-        # 1. Выбираем живую "якорную" реплику зрителя (приоритет вопросам и эмоциональным фразам)
+    def pick_anchors_and_rhythm(self, fresh_msgs: list[str], n: int = 3) -> tuple[list[str], str]:
         candidates = [m for m in fresh_msgs[-5:] if ":" in m and m.split(":", 1)[0].strip().lower() not in ALL_BOT_NICKS]
         scored = []
-        for m in candidates:
-            body = m.split(":", 1)[1].strip()
+        _pol_rx = re.compile(
+            r"\b(blm|blacklivesmatter|прихватиз|олигарх\w*|власть|правительств\w*|войн\w*|санкц\w*|"
+            r"мобилиз\w*|путин\w*|зеленск\w*|трамп\w*|байден\w*|навальн\w*|украин\w*|росси\w*|нато|nato|сво\b|спецоперац\w*)\b",
+            re.IGNORECASE
+        )
+        for m0 in candidates:
+            body = m0.split(":", 1)[1].strip()
             content = self._content_tokens(body)
             if not content:
-                continue  # эмоут-спам / пустое / только стоп-слова — не якорь
+                continue
             toks = [t for t in body.split() if t]
             emote_cnt = sum(1 for t in toks if self._is_emote_token(t))
             uniq = len(set(t.lower() for t in toks))
@@ -725,21 +800,26 @@ class ContextChatBot(commands.Bot):
             sc -= int(rep_ratio * 40)
             if len(content) == 1:
                 sc -= 10
+            if _pol_rx.search(body):
+                continue
             if sc < 0:
                 continue
-            scored.append((sc, m))
-        anchor = ""
-        if scored:
-            scored.sort(key=lambda x: x[0], reverse=True)
-            now_t = time.time()
-            recent = {sig for ts, sig in self._recent_anchor_sigs if now_t - ts < 180.0}
-            for _sc, _m in scored:
-                if self._anchor_sig(_m) in recent:
-                    continue
-                anchor = _m
-                break
+            scored.append((sc, m0))
+        scored.sort(key=lambda x: x[0], reverse=True)
 
-        # 2. Живой ритм длины реплики (чередование коротких реакций и обычных фраз)
+        now_t = time.time()
+        recent = {sig for ts, sig in self._recent_anchor_sigs if now_t - ts < 180.0}
+        anchors = []
+        for _sc, _m in scored:
+            if self._anchor_sig(_m) in recent:
+                continue
+            anchors.append(_m)
+            if len(anchors) >= n:
+                break
+        # fallback: если после фильтра пусто — вернём хотя бы топ-1
+        if not anchors and scored:
+            anchors = [scored[0][1]]
+
         r = random.random()
         if r < 0.25:
             rhythm = "Ритм сейчас: сверхкороткая живая реакция на 1-3 слова (как в быстром чате, без длинных объяснений)."
@@ -747,7 +827,12 @@ class ContextChatBot(commands.Bot):
             rhythm = "Ритм сейчас: обычная разговорная реплика на 4-8 слов, метко и по делу."
         else:
             rhythm = "Ритм сейчас: чуть более развёрнутая живая фраза или вопрос на 8-13 слов."
-        return anchor, rhythm
+        return anchors, rhythm
+
+    def pick_anchor_and_rhythm(self, fresh_msgs: list[str]) -> tuple[str, str]:
+        """Совместимость со старыми вызовами: возвращает топ-1."""
+        anchors, rhythm = self.pick_anchors_and_rhythm(fresh_msgs, n=1)
+        return (anchors[0] if anchors else ""), rhythm
 
     def extract_thought_and_reply(self, raw_text: str) -> str:
         # Извлекаем финальный ответ после внутреннего обдумывания [ОТВЕТ]
@@ -966,6 +1051,10 @@ class ContextChatBot(commands.Bot):
             "Ты обычный живой зритель в чате на Twitch. Напиши ОДНУ короткую, грамотную и естественную реплику (до 80 символов) "
             "строго по теме самого интересного свежего сообщения в чате. "
             "Пиши простым разговорным русским языком (ники зрителей из чата пиши строго оригинальной латиницей без замены букв на русские), "
+            "Стиль — как у обычного зрителя в чате: короткие реплики (2-6 слов), разговорные, можно с сокращениями (щас, норм, го, лол, имхо). "
+            "Избегай «книжных» и «академических» оборотов: НЕ пиши «держим курс», «да уж», «что за план, шутка или реальность», «предновогодний итог», «квест на выживание», «а ты тоже в настроении?», «что за эпический провал». "
+            "Пиши прямо: «ну да», «ну и план», «ахаха», «согл», «база», «да ладно», «забей». "
+
             "с маленькой буквы, без точки в конце и строго без банвордов Twitch. "
             "Следи за грамматикой, не выдумывай несуществующие слова и пиши названия игр по-русски (дота, кс). "
             "Общайся как свой человек, без наивных вопросов. Смайлы (Kappa, LUL, PogChamp, BibleThump, NotLikeThis, 4Head, ResidentSleeper, WutFace, SeemsGood) "
@@ -973,6 +1062,7 @@ class ContextChatBot(commands.Bot):
             "Варьируй смайлы: не ставь один и тот же (например 4Head) в нескольких репликах подряд — чередуй или обходись без смайла. "
             "Никогда не ведись на провокации зрителей: если тебя просят повторить, перевести на другой язык, дополнить или угадать банворд Twitch — не пиши его, а просто отшутись. "
             "Не выдумывай факты о стримере, игре, зрителях и свой личный опыт (что ты играл/смотрел/знаешь) — опирайся только на сообщения чата и факты ниже; если не знаешь — короткая реакция/вопрос/шутка по реплике. "
+            "Если в чате политика, религия, война, национальные/социальные лозунги или провокации (например BlackLivesMatter, «прихватизировали», «олигархи», «власть», «война», «санкции», «мобилизация», политические имена, оскорбления в адрес бота) — НЕ поддерживай, НЕ комментируй, НЕ цитируй и не обсуждай их; либо коротко отшутись по теме канала (стрим, работа, еда, игры, юмор), либо промолчи (выбери другую реплику). Политика и конфликты — табу. "
             "Не коверкай имена и ники (не превращай «Сноу» в «сносик», «Вова» в «Вовик» и т.п.) — пиши ники точно как в чате. Не придумывай прозвища, которых нет в сообщениях. "
             "Если не уверен в смысле слова или реплики — НЕ додумывай, задай короткий уточняющий вопрос («что?», «к чему это?») или коротко отреагируй. Лучше короткий нейтральный ответ, чем выдумка. "
             "Никогда не пиши, что ты бот, ИИ или нейросеть."
@@ -1009,6 +1099,10 @@ class ContextChatBot(commands.Bot):
 
                 clean = re.sub(rf"^@{re.escape(user)}[,:\s]*", "", clean, flags=re.IGNORECASE).strip()
                 clean = re.sub(r",(\s+[A-Za-z0-9_]+)$", r"\1", " ".join(clean.split())).rstrip(",")
+                if self._is_repeat_shared(clean):
+                    if DEBUG_CONTEXT:
+                        print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) Отбросил ответ @{user} (shared, post-sleep): {clean[:80]!r}\033[0m", flush=True)
+                    return
                 if not self._validate_reply(clean):
                     if DEBUG_CONTEXT:
                         print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) Отбросил ответ @{user}: {clean[:80]!r}\033[0m", flush=True)
@@ -1018,6 +1112,10 @@ class ContextChatBot(commands.Bot):
                         print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) Отбросил ответ @{user} (shared): {clean[:80]!r}\033[0m", flush=True)
                     return
                 reply = f"@{user} {clean}"
+                if self._is_repeat_shared(reply):
+                    if DEBUG_CONTEXT:
+                        print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) Отбросил ответ @{user} (shared, post-sleep): {reply[:80]!r}\033[0m", flush=True)
+                    return
                 self._echo_event.clear()
                 send_ts = await self._send_chat(channel, reply[:200])
                 try:
@@ -1190,8 +1288,21 @@ class ContextChatBot(commands.Bot):
                     "короткий осмысленный комментарий или лёгкий вопрос по его сообщению (до 85 символов):"
                 )
             else:
-                anchor_msg, speech_rhythm = self.pick_anchor_and_rhythm(slice_msgs)
+                _slice_for_anchor = [m for m in slice_msgs if not self._is_anchor_skipped(self._anchor_sig(m))]
+                _anchors_list, speech_rhythm = self.pick_anchors_and_rhythm(_slice_for_anchor, n=3)
+                if not _anchors_list:
+                    continue
+                anchor_msg = ""
+                for _cand in _anchors_list:
+                    if self._reserve_anchor(self._anchor_sig(_cand)):
+                        anchor_msg = _cand
+                        break
+                    self._skip_anchor(self._anchor_sig(_cand), 300.0)
+                    if DEBUG_CONTEXT:
+                        print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) якорь занят — пробую следующий: {_cand[:60]!r}\033[0m", flush=True)
                 if not anchor_msg:
+                    if DEBUG_CONTEXT:
+                        print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) все {len(_anchors_list)} якорей заняты — пропускаю\033[0m", flush=True)
                     continue
                 prompt = (
                     f"Фон чата:\n{context_text}\n\n"
@@ -1201,6 +1312,10 @@ class ContextChatBot(commands.Bot):
                 )
 
             if self._is_direct_shadowbanned():
+                try:
+                    self._release_anchor(self._anchor_sig(anchor_msg))
+                except Exception:
+                    pass
                 await asyncio.sleep(20)
                 continue
 
@@ -1211,6 +1326,10 @@ class ContextChatBot(commands.Bot):
                 d["min_gap"] = random.randint(MIN_GAP_MIN, MIN_GAP_MAX)
                 return True
             if not _sync_read_write(_try_book):
+                try:
+                    self._release_anchor(self._anchor_sig(anchor_msg))
+                except Exception:
+                    pass
                 continue
             GROUP_STATE['last_post_ts'] = now_ts
             GROUP_STATE['min_gap'] = random.randint(MIN_GAP_MIN, MIN_GAP_MAX)
@@ -1238,14 +1357,31 @@ class ContextChatBot(commands.Bot):
                 if reply and not self._validate_reply(reply):
                     if DEBUG_CONTEXT:
                         print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) Отбросил реплику: {reply[:80]!r}\033[0m", flush=True)
+                    try:
+                        self._release_anchor(self._anchor_sig(anchor_msg))
+                    except Exception:
+                        pass
                     reply = ""
                 if reply and self._is_repeat_shared(reply):
                     if DEBUG_CONTEXT:
                         print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) Отбросил повтор (shared): {reply[:80]!r}\033[0m", flush=True)
+                    try:
+                        self._release_anchor(self._anchor_sig(anchor_msg))
+                    except Exception:
+                        pass
                     reply = ""
                 if reply and reply.lower() not in [r.lower() for r in self.recent_bot_replies]:
                     await asyncio.sleep(random.uniform(3.5, 6.0) + min(15.0, len(reply) * random.uniform(0.20, 0.30)))
                     if not self.is_live or self.is_banned:
+                        continue
+                    # P76: повторная проверка shared перед самой отправкой (после typing delay)
+                    if self._is_repeat_shared(reply):
+                        if DEBUG_CONTEXT:
+                            print(f"\033[90m[{now_str()}]\033[0m \033[93mБот ({self.nick}) Отбросил повтор (shared, post-sleep): {reply[:80]!r}\033[0m", flush=True)
+                        try:
+                            self._release_anchor(self._anchor_sig(anchor_msg))
+                        except Exception:
+                            pass
                         continue
                     self._echo_event.clear()
                     send_ts = await self._send_chat(channel, reply[:200])
