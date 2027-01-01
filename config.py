@@ -8,7 +8,7 @@ APP_CLIENT_ID = _SEC["app_client_id"]
 APP_CLIENT_SECRET = _SEC["app_client_secret"]
 GROQ_API_KEY = _SEC["groq_api_key"]
 CHAT_TOKEN_CLIENT_ID = APP_CLIENT_ID
-TARGET_CHANNEL = "karachenskaya"
+TARGET_CHANNEL = "noodle_doodlee"
 
 # Известные чат-боты каналов (их сообщения не считаем за зрителей)
 KNOWN_CHAT_BOTS = {
