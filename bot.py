@@ -189,6 +189,7 @@ def color_nick(name: str) -> str:
 
 NOTICE_TRANSLATIONS = {
     "msg_verified_only": "нужен подтверждённый телефон или почта в аккаунте Twitch",
+    "msg_warned": "получено предупреждение от модератора (требуется подтвердить в браузере; пока не подтверждено — писать нельзя)",
     "msg_followersonly": "чат только для фолловеров (подпишитесь или подождите)",
     "msg_subsonly": "чат только для платных подписчиков (Sub-only)",
     "msg_emoteonly": "включен режим только смайлов",
@@ -300,6 +301,23 @@ class ContextChatBot(commands.Bot):
         elif msg_id == "msg_timedout":
             print(f"[{now_str()}] [ТАЙМАУТ] Мут в чате #{TARGET_CHANNEL}. Пауза 10 минут.", flush=True)
             self.timeout_until = datetime.now().timestamp() + 600
+        elif msg_id == "msg_warned":
+            _warn_sec = 3600
+            self.timeout_until = max(self.timeout_until, datetime.now().timestamp() + _warn_sec)
+            _nick_w = (self.nick or self.acc["nick"]).lower()
+            _ch_w = TARGET_CHANNEL.lower()
+            try:
+                def _upd_warn(d):
+                    wu = d.get("warned_until") or {}
+                    wu.setdefault(_ch_w, {})[_nick_w] = time.time() + _warn_sec
+                    d["warned_until"] = wu
+                    return True
+                _sync_read_write(_upd_warn)
+            except Exception:
+                pass
+            print(f"[{now_str()}] [ПРЕДУПРЕЖДЕНИЕ] {self.nick} получил msg_warned в #{TARGET_CHANNEL}. "
+                  f"Пауза {_warn_sec // 60} мин — нужно подтвердить предупреждение в браузере "
+                  f"(зайти в чат под аккаунтом {self.nick} и нажать Acknowledge).", flush=True)
         elif msg_id not in ["room_mods", "msg_room_not_found"]:
             human_reason = translate_notice(msg_id)
             self.last_notice_ts = datetime.now().timestamp()
@@ -790,7 +808,7 @@ class ContextChatBot(commands.Bot):
                 return False
         return True
 
-    def pick_anchors_and_rhythm(self, fresh_msgs: list[str], n: int = 3) -> tuple[list[str], str]:
+    def pick_anchors_and_rhythm(self, fresh_msgs: list[str], n: int = 5) -> tuple[list[str], str]:
         candidates = [m for m in fresh_msgs[-8:] if ":" in m and m.split(":", 1)[0].strip().lower() not in ALL_BOT_NICKS]
         scored = []
         _pol_rx = re.compile(
@@ -1089,6 +1107,7 @@ class ContextChatBot(commands.Bot):
             "Не выдумывай факты о стримере, игре, зрителях и свой личный опыт (что ты играл/смотрел/знаешь) — опирайся только на сообщения чата и факты ниже; если не знаешь — короткая реакция/вопрос/шутка по реплике. "
             "Если в чате политика, религия, война, национальные/социальные лозунги или провокации (например BlackLivesMatter, «прихватизировали», «олигархи», «власть», «война», «санкции», «мобилизация», политические имена, оскорбления в адрес бота) — НЕ поддерживай, НЕ комментируй, НЕ цитируй и не обсуждай их; либо коротко отшутись по теме канала (стрим, работа, еда, игры, юмор), либо промолчи (выбери другую реплику). Политика и конфликты — табу. "
             "Не коверкай имена и ники (не превращай «Сноу» в «сносик», «Вова» в «Вовик» и т.п.) — пиши ники точно как в чате. Не придумывай прозвища, которых нет в сообщениях. "
+            "Прозвища и слова из фактов канала (manual_lore/auto_lore) пиши как есть, не разбивай и не превращай в похожие обычные слова (например, «воздухан» — это прозвище стримера, НЕ «воздух» и НЕ «воздух года»). "
             "Если не уверен в смысле слова или реплики — НЕ додумывай и НЕ задавай уточняющих вопросов («что?», «а в чем?», «к чему это?», «а почему?»). Вместо вопроса — короткая нейтральная реакция (ну да, ага, лол, согл, база) или короткая шутка по контексту. "
             "Никогда не пиши, что ты бот, ИИ или нейросеть."
             f"{identity}{role_hint}{others_hint}{slang_hint}{regs_hint}{ex_hint}{cat_hint}{title_hint}{lore_hint}{ban_repeats}"
@@ -1314,11 +1333,17 @@ class ContextChatBot(commands.Bot):
                 )
             else:
                 _slice_for_anchor = [m for m in slice_msgs if not self._is_anchor_skipped(self._anchor_sig(m))]
-                _anchors_list, speech_rhythm = self.pick_anchors_and_rhythm(_slice_for_anchor, n=3)
+                _anchors_list, speech_rhythm = self.pick_anchors_and_rhythm(_slice_for_anchor, n=5)
                 if not _anchors_list:
                     continue
                 anchor_msg = ""
-                for _cand in _anchors_list:
+                _pool = list(_anchors_list[:5])
+                # рандомизация: сначала случайный из топ-3, затем остальные
+                if len(_pool) > 1:
+                    _top = _pool[:3]
+                    random.shuffle(_top)
+                    _pool = _top + _pool[3:]
+                for _cand in _pool:
                     if self._reserve_anchor(self._anchor_sig(_cand)):
                         anchor_msg = _cand
                         break
